@@ -1,0 +1,8 @@
+# Rear wing AoA -> aero coefficient map. Replace with CFD sweep results (same columns/format).
+# aoa_deg,cz_a_r,cw_a_r
+-10.0,1.474,0.119
+-5.0,2.090,0.211
+0.0,2.680,0.340
+5.0,3.216,0.527
+10.0,3.698,0.765
+15.0,4.100,1.088
