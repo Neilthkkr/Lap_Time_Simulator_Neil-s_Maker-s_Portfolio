@@ -94,6 +94,8 @@ def build_lap_objects(track_opts: dict,
     # create instance
     if solver_opts["series"] == "F1":
         car = laptimesim.src.car_hybrid.CarHybrid(parfilepath=parfilepath)
+    elif solver_opts["series"] == "F1_2026":
+        car = laptimesim.src.car_hybrid_2026.CarHybrid2026(parfilepath=parfilepath)
     elif solver_opts["series"] == "FE":
         car = laptimesim.src.car_electric.CarElectric(parfilepath=parfilepath)
     else:

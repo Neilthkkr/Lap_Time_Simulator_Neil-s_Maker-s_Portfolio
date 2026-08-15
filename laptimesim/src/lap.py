@@ -82,12 +82,13 @@ class Lap(object):
         self.e_cons_cl = np.zeros(trackobj.no_points_cl)        # [J] consumed energy until current point
         self.tire_loads = np.zeros((trackobj.no_points, 4))     # [N] tire loads [FL, FR, RL, RR]
 
-        # [J/lap] maximum amount of energy allowed to recuperate in e motor
+        # [J/lap] maximum amount of energy allowed to recuperate in e motor (depends on the vehicle's powertrain
+        # generation, e.g. 2MJ/lap for 2014-2025-spec F1 hybrids, unlimited for FE)
+        self.e_rec_e_motor_max = driverobj.carobj.pars_energy["e_rec_max"]
+
         if self.pars_solver["series"] == 'F1':
-            self.e_rec_e_motor_max = 2e6                  # [J] F1: 2 MJ/lap
             self.e_es_to_e_motor_max = 4e6                # [J] F1: 4 MJ/lap  -> currently not considered!
         else:
-            self.e_rec_e_motor_max = np.inf
             self.e_es_to_e_motor_max = np.inf
 
     # ------------------------------------------------------------------------------------------------------------------
@@ -193,10 +194,7 @@ class Lap(object):
         self.e_cons_cl = np.zeros(self.trackobj.no_points_cl)
         self.tire_loads = np.zeros((self.trackobj.no_points, 4))
 
-        if self.pars_solver["series"] == 'F1':
-            self.e_rec_e_motor_max = 2e6  # F1: 2 MJ/lap
-        else:
-            self.e_rec_e_motor_max = np.inf
+        self.e_rec_e_motor_max = self.driverobj.carobj.pars_energy["e_rec_max"]
 
     def simulate_lap(self):
         """
@@ -487,8 +485,8 @@ class Lap(object):
 
                 # calculate energy recuperated during current step by electric turbocharger in [J] (only during acc.)
                 if self.driverobj.carobj.powertrain_type == "hybrid" and self.driverobj.pars_driver["use_recuperation"]:
-                    e_rec_etc = (self.driverobj.carobj.pars_engine["eta_etc_re"] * self.n_cl[i] * self.m_eng[i]
-                                 * 2 * math.pi * (self.t_cl[i + 1] - self.t_cl[i]))
+                    e_rec_etc = self.driverobj.carobj.recuperation_mguh(n=self.n_cl[i], m_eng=self.m_eng[i],
+                                                                        dt=(self.t_cl[i + 1] - self.t_cl[i]))
                 else:
                     e_rec_etc = 0.0
 
@@ -673,8 +671,8 @@ class Lap(object):
                         # calculate energy recuperated during current step by el. turbocharger in [J] (only during acc.)
                         if self.driverobj.carobj.powertrain_type == "hybrid" and \
                                 self.driverobj.pars_driver["use_recuperation"]:
-                            e_rec_etc = (self.driverobj.carobj.pars_engine["eta_etc_re"] * self.n_cl[k]
-                                         * self.m_eng[k] * 2 * math.pi * (self.t_cl[k + 1] - self.t_cl[k]))
+                            e_rec_etc = self.driverobj.carobj.recuperation_mguh(n=self.n_cl[k], m_eng=self.m_eng[k],
+                                                                                dt=(self.t_cl[k + 1] - self.t_cl[k]))
                         else:
                             e_rec_etc = 0.0
 
@@ -791,7 +789,7 @@ class Lap(object):
         rho_air = self.driverobj.carobj.pars_general["rho_air"]
 
         # evaluate the rear wing map across the AoA that was actually scheduled at every point of this run
-        cz_a_r, cw_a_r = aero_map.interp_aero_map(self.trackobj.rearwing_aoa,
+        cz_a_r, cw_a_r = aero_map.lookup_aero_map(self.trackobj.rearwing_aoa,
                                                   self.driverobj.carobj.pars_general["rearwing_aero_map"])
 
         f_x_aero = 0.5 * (c_w_a_body + cw_a_r) * rho_air * np.power(self.vel_cl[:-1], 2)

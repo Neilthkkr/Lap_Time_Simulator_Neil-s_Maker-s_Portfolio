@@ -26,7 +26,8 @@ class Car(object):
                  "__pars_engine",
                  "__pars_gearbox",
                  "__pars_tires",
-                 "__f_z_calc_stat")
+                 "__f_z_calc_stat",
+                 "__pars_energy")
 
     # ------------------------------------------------------------------------------------------------------------------
     # CONSTRUCTOR ------------------------------------------------------------------------------------------------------
@@ -39,6 +40,10 @@ class Car(object):
         self.pars_engine = pars_engine
         self.pars_gearbox = pars_gearbox
         self.pars_tires = pars_tires
+
+        # energy-system limits/behavior that can vary by powertrain generation (e.g. recuperation cap) --
+        # subclasses override this after calling Car.__init__ if they differ from the default (no limit)
+        self.pars_energy = {"e_rec_max": np.inf}
 
         # calculate static parts of tire load calculation
         self.f_z_calc_stat = {}
@@ -103,6 +108,10 @@ class Car(object):
     def __set_f_z_calc_stat(self, x: dict) -> None: self.__f_z_calc_stat = x
     f_z_calc_stat = property(__get_f_z_calc_stat, __set_f_z_calc_stat)
 
+    def __get_pars_energy(self) -> dict: return self.__pars_energy
+    def __set_pars_energy(self, x: dict) -> None: self.__pars_energy = x
+    pars_energy = property(__get_pars_energy, __set_pars_energy)
+
     # ------------------------------------------------------------------------------------------------------------------
     # METHODS (CALCULATIONS) -------------------------------------------------------------------------------------------
     # ------------------------------------------------------------------------------------------------------------------
@@ -119,7 +128,7 @@ class Car(object):
         """
 
         # rear wing downforce coefficient at the current AoA (front wing is fixed, precomputed in f_z_calc_stat)
-        cz_a_r, _ = aero_map.interp_aero_map(aoa_deg, self.pars_general["rearwing_aero_map"])
+        cz_a_r, _ = aero_map.lookup_aero_map(aoa_deg, self.pars_general["rearwing_aero_map"])
         aero_r = 0.5 * 0.5 * cz_a_r * self.pars_general["rho_air"]
 
         # tire load calculation: static load, longitudinal load transfer, lateral load transfer, aero downforce
@@ -250,7 +259,7 @@ class Car(object):
 
         # get relevant data
         rho_air = self.pars_general["rho_air"]
-        _, cw_a_r = aero_map.interp_aero_map(aoa_deg, self.pars_general["rearwing_aero_map"])
+        _, cw_a_r = aero_map.lookup_aero_map(aoa_deg, self.pars_general["rearwing_aero_map"])
         c_w_a = self.pars_general["c_w_a_body"] + cw_a_r
 
         if drs:
@@ -261,6 +270,14 @@ class Car(object):
     def roll_res(self, f_z_tot: float) -> float:
         """Output is in N."""
         return f_z_tot * self.pars_general["f_roll"]
+
+    def recuperation_mguh(self, n: float, m_eng: float, dt: float) -> float:
+        """Rev input in 1/s, torque input in Nm, dt in s. Output is recuperated energy in J via an exhaust/turbo-
+        generator-style mechanism (e.g. MGU-H) proportional to ICE power output. Default: no such mechanism
+        (correct for electric vehicles and for powertrain generations without one, e.g. 2026-spec F1). Powertrain
+        classes that have one (e.g. 2014-2025-spec F1 hybrids) override this."""
+
+        return 0.0
 
     def calc_lat_forces(self, a_y: float) -> tuple:
         """Lateral acceleration input in m/s^2. Output forces in N."""

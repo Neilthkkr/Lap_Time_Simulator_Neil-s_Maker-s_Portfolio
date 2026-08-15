@@ -67,6 +67,10 @@ class CarHybrid(Car):
                      pars_gearbox=pars_veh_tmp["gearbox"],
                      pars_tires=pars_veh_tmp["tires"])
 
+        # 2014-2025-spec F1 hybrid: braking recuperation is capped separately from the "electric turbocharger"
+        # (MGU-H proxy) recuperation implemented in recuperation_mguh() below
+        self.pars_energy = {"e_rec_max": 2e6}  # [J/lap]
+
         # calculate ICE power curve LES coefficients (z_pow_engine)
         pow_max = self.pars_engine["pow_max"]
         pow_diff = self.pars_engine["pow_diff"]
@@ -175,6 +179,13 @@ class CarHybrid(Car):
         e_consumpt_j_cl = np.insert(np.cumsum(e_consumpt_j_part), 0, 0.0)  # [J]
 
         return e_consumpt_j_cl
+
+    def recuperation_mguh(self, n: float, m_eng: float, dt: float) -> float:
+        """Rev input in 1/s, torque input in Nm, dt in s. Output is in J. 2014-2025-spec F1 hybrid: models an
+        "electric turbocharger" (MGU-H proxy) that recuperates energy proportional to ICE power output while the
+        engine is running (harvested from exhaust energy, independent of braking)."""
+
+        return self.pars_engine["eta_etc_re"] * n * m_eng * 2 * math.pi * dt
 
     def power_demand_e_motor_drive(self, n: np.ndarray, m_e_motor: np.ndarray) -> np.ndarray:
         """Rev input in 1/s, torque input in Nm. Output is in W. Calculates used power including the efficiency."""

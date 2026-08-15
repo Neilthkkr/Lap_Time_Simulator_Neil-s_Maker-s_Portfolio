@@ -94,7 +94,7 @@ def sweep_segment_aoa(track, car, driver, lap, segments: list, aoa_range) -> lis
         track.set_aoa_uniform(aoa)
         lap.simulate_lap()
 
-        cz_a_r, cw_a_r = aero_map.interp_aero_map(aoa, rearwing_aero_map)
+        cz_a_r, cw_a_r = aero_map.lookup_aero_map(aoa, rearwing_aero_map)
         total_cl = c_z_a_f + cz_a_r
         total_cd = c_w_a_body + cw_a_r
 

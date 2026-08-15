@@ -1,0 +1,1013 @@
+<title>Lap Time Physics</title>
+
+<style>
+  :root {
+    --bg: #EEF1F3;
+    --surface: #FFFFFF;
+    --surface-2: #E3E8EB;
+    --ink: #10161C;
+    --ink-soft: #4E5C68;
+    --line: #C7D1D6;
+    --accent: #C81E3A;
+    --accent-soft: #F8DFE3;
+    --accent-ink: #7A0F22;
+
+    --font-display: "Segoe UI Semibold", "Segoe UI", "Helvetica Neue", Arial, sans-serif;
+    --font-body: Georgia, "Iowan Old Style", "Palatino Linotype", "Book Antiqua", serif;
+    --font-mono: ui-monospace, "Cascadia Code", "Consolas", "SFMono-Regular", Menlo, monospace;
+  }
+
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme="light"]) {
+      --bg: #0B1116;
+      --surface: #121A21;
+      --surface-2: #1A242C;
+      --ink: #E7EDF1;
+      --ink-soft: #93A6B2;
+      --line: #29353F;
+      --accent: #FF5A72;
+      --accent-soft: #35161C;
+      --accent-ink: #FFC2CC;
+    }
+  }
+
+  :root[data-theme="dark"] {
+    --bg: #0B1116;
+    --surface: #121A21;
+    --surface-2: #1A242C;
+    --ink: #E7EDF1;
+    --ink-soft: #93A6B2;
+    --line: #29353F;
+    --accent: #FF5A72;
+    --accent-soft: #35161C;
+    --accent-ink: #FFC2CC;
+  }
+
+  * { box-sizing: border-box; }
+
+  body {
+    background: var(--bg);
+    color: var(--ink);
+    font-family: var(--font-body);
+    font-size: 17px;
+    line-height: 1.62;
+    -webkit-font-smoothing: antialiased;
+  }
+
+  .page {
+    max-width: 900px;
+    margin: 0 auto;
+    padding: 3rem 1.5rem 6rem;
+  }
+
+  .prose { max-width: 68ch; }
+  .prose p, .prose li { max-width: 68ch; }
+
+  a { color: var(--accent); }
+  a:focus-visible, button:focus-visible, summary:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 2px;
+  }
+
+  /* ---------- Header ---------- */
+
+  header.masthead {
+    display: flex;
+    flex-direction: column;
+    gap: 0.9rem;
+    padding-bottom: 2rem;
+    border-bottom: 1px solid var(--line);
+    margin-bottom: 2.5rem;
+  }
+
+  .eyebrow {
+    font-family: var(--font-display);
+    text-transform: uppercase;
+    letter-spacing: 0.16em;
+    font-size: 0.72rem;
+    font-weight: 700;
+    color: var(--accent);
+  }
+
+  h1.title {
+    font-family: var(--font-display);
+    font-size: clamp(2rem, 5vw, 2.9rem);
+    line-height: 1.08;
+    margin: 0;
+    text-wrap: balance;
+    letter-spacing: -0.01em;
+  }
+
+  .subtitle {
+    font-family: var(--font-body);
+    font-style: italic;
+    color: var(--ink-soft);
+    font-size: 1.08rem;
+    max-width: 62ch;
+    text-wrap: balance;
+  }
+
+  .spec-strip {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.5rem;
+    margin-top: 0.4rem;
+  }
+
+  .spec-chip {
+    font-family: var(--font-mono);
+    font-size: 0.78rem;
+    color: var(--ink-soft);
+    background: var(--surface);
+    border: 1px solid var(--line);
+    border-radius: 3px;
+    padding: 0.28rem 0.6rem;
+  }
+
+  /* ---------- Diagram ---------- */
+
+  .diagram-wrap {
+    background: var(--surface);
+    border: 1px solid var(--line);
+    border-radius: 6px;
+    padding: 1.2rem;
+    margin: 0 0 2.75rem;
+    overflow-x: auto;
+  }
+
+  .diagram-wrap svg { display: block; margin: 0 auto; min-width: 640px; }
+  .diagram-caption {
+    font-family: var(--font-mono);
+    font-size: 0.72rem;
+    color: var(--ink-soft);
+    text-align: center;
+    margin-top: 0.6rem;
+    letter-spacing: 0.02em;
+  }
+
+  /* ---------- Table of contents ---------- */
+
+  nav.toc {
+    background: var(--surface);
+    border: 1px solid var(--line);
+    border-radius: 6px;
+    padding: 1.4rem 1.6rem;
+    margin-bottom: 3rem;
+  }
+
+  nav.toc .eyebrow { margin-bottom: 0.7rem; }
+
+  nav.toc ol {
+    columns: 2;
+    column-gap: 2rem;
+    margin: 0;
+    padding-left: 1.3rem;
+    font-family: var(--font-display);
+    font-size: 0.92rem;
+  }
+
+  nav.toc li { margin-bottom: 0.55rem; break-inside: avoid; }
+  nav.toc a { color: var(--ink); text-decoration: none; }
+  nav.toc a:hover { color: var(--accent); }
+
+  /* ---------- Sections ---------- */
+
+  section.chapter {
+    margin-bottom: 3.6rem;
+    scroll-margin-top: 1.5rem;
+  }
+
+  .section-num {
+    font-family: var(--font-display);
+    text-transform: uppercase;
+    letter-spacing: 0.16em;
+    font-size: 0.72rem;
+    font-weight: 700;
+    color: var(--accent);
+    margin-bottom: 0.35rem;
+  }
+
+  h2.section-title {
+    font-family: var(--font-display);
+    font-size: clamp(1.5rem, 3.4vw, 1.9rem);
+    margin: 0 0 1.3rem;
+    text-wrap: balance;
+    letter-spacing: -0.005em;
+  }
+
+  h3.sub-title {
+    font-family: var(--font-display);
+    font-size: 1.08rem;
+    margin: 1.9rem 0 0.7rem;
+  }
+
+  .lede {
+    font-size: 1.08rem;
+    color: var(--ink-soft);
+    max-width: 66ch;
+    margin-bottom: 1.2rem;
+  }
+
+  p { margin: 0 0 1rem; }
+  ul, ol { margin: 0 0 1.1rem; padding-left: 1.4rem; }
+  li { margin-bottom: 0.4rem; }
+  strong { color: var(--ink); }
+
+  /* ---------- Formula & code-reference callouts ---------- */
+
+  .formula {
+    background: var(--surface);
+    border: 1px solid var(--line);
+    border-left: 3px solid var(--accent);
+    border-radius: 4px;
+    padding: 1rem 1.25rem;
+    margin: 1.3rem 0;
+    overflow-x: auto;
+  }
+
+  .formula pre {
+    margin: 0;
+    font-family: var(--font-mono);
+    font-size: 0.92rem;
+    line-height: 1.55;
+    color: var(--ink);
+    white-space: pre;
+  }
+
+  .code-ref {
+    background: var(--surface-2);
+    border: 1px solid var(--line);
+    border-radius: 4px;
+    padding: 0.85rem 1.1rem;
+    margin: 1.3rem 0;
+    font-size: 0.86rem;
+  }
+
+  .code-ref .label {
+    font-family: var(--font-display);
+    text-transform: uppercase;
+    letter-spacing: 0.1em;
+    font-size: 0.66rem;
+    font-weight: 700;
+    color: var(--accent-ink);
+    display: block;
+    margin-bottom: 0.35rem;
+  }
+
+  .code-ref code, .code-ref a {
+    font-family: var(--font-mono);
+    font-size: 0.85rem;
+  }
+
+  code {
+    font-family: var(--font-mono);
+    background: var(--surface-2);
+    padding: 0.08em 0.35em;
+    border-radius: 3px;
+    font-size: 0.88em;
+  }
+
+  .formula code { background: none; padding: 0; }
+
+  /* ---------- Tables ---------- */
+
+  .table-wrap { overflow-x: auto; margin: 1.4rem 0; }
+
+  table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 0.92rem;
+    background: var(--surface);
+    border: 1px solid var(--line);
+    border-radius: 6px;
+    overflow: hidden;
+  }
+
+  th, td {
+    text-align: left;
+    padding: 0.65rem 0.9rem;
+    border-bottom: 1px solid var(--line);
+    vertical-align: top;
+  }
+
+  th {
+    font-family: var(--font-display);
+    font-size: 0.76rem;
+    text-transform: uppercase;
+    letter-spacing: 0.06em;
+    background: var(--surface-2);
+    color: var(--ink-soft);
+  }
+
+  tr:last-child td { border-bottom: none; }
+  td.num, th.num { font-variant-numeric: tabular-nums; font-family: var(--font-mono); font-size: 0.85rem; }
+
+  .reg-yes { color: var(--accent-ink); font-weight: 700; }
+
+  /* ---------- Footer ---------- */
+
+  footer.colophon {
+    margin-top: 4rem;
+    padding-top: 1.6rem;
+    border-top: 1px solid var(--line);
+    font-size: 0.86rem;
+    color: var(--ink-soft);
+    font-style: italic;
+  }
+
+  @media print {
+    body { background: #fff; color: #10161C; font-size: 12.5pt; }
+    .diagram-wrap, .formula, .code-ref, nav.toc, table { break-inside: avoid; }
+    a { color: #7A0F22; }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    * { scroll-behavior: auto !important; }
+  }
+
+  html { scroll-behavior: smooth; }
+</style>
+
+<div class="page">
+
+  <header class="masthead">
+    <span class="eyebrow">Methodology &middot; laptimesim</span>
+    <h1 class="title">How This Lap Time Simulator Works</h1>
+    <p class="subtitle">A complete walkthrough of the physics, math, and solving logic behind the
+      simulator &mdash; written so a high school student comfortable with algebra and a little
+      trigonometry can follow every step, and precise enough that it matches the code exactly,
+      function by function.</p>
+    <div class="spec-strip">
+      <span class="spec-chip">4 cooperating objects</span>
+      <span class="spec-chip">quasi-steady-state model</span>
+      <span class="spec-chip">forward-backward-plus solver</span>
+      <span class="spec-chip">exact-match aero lookup, no interpolation</span>
+    </div>
+  </header>
+
+  <div class="diagram-wrap">
+    <svg viewBox="0 0 760 190" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Track, Car, and Driver objects feed into the Lap solver, which outputs a speed trace and lap time">
+      <defs>
+        <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+          <path d="M0,0 L10,5 L0,10 z" fill="var(--ink-soft)"></path>
+        </marker>
+      </defs>
+
+      <!-- Track -->
+      <rect x="20" y="20" width="150" height="70" rx="5" fill="var(--surface)" stroke="var(--line)"></rect>
+      <text x="95" y="45" text-anchor="middle" font-family="var(--font-display)" font-size="12" font-weight="700" fill="var(--ink)">TRACK</text>
+      <text x="95" y="63" text-anchor="middle" font-family="var(--font-mono)" font-size="9.5" fill="var(--ink-soft)">curvature &#954;,</text>
+      <text x="95" y="76" text-anchor="middle" font-family="var(--font-mono)" font-size="9.5" fill="var(--ink-soft)">distance, zones</text>
+
+      <!-- Car -->
+      <rect x="20" y="100" width="150" height="70" rx="5" fill="var(--surface)" stroke="var(--line)"></rect>
+      <text x="95" y="125" text-anchor="middle" font-family="var(--font-display)" font-size="12" font-weight="700" fill="var(--ink)">CAR</text>
+      <text x="95" y="143" text-anchor="middle" font-family="var(--font-mono)" font-size="9.5" fill="var(--ink-soft)">tires, aero,</text>
+      <text x="95" y="156" text-anchor="middle" font-family="var(--font-mono)" font-size="9.5" fill="var(--ink-soft)">engine, energy</text>
+
+      <!-- Driver -->
+      <rect x="220" y="60" width="150" height="70" rx="5" fill="var(--surface)" stroke="var(--line)"></rect>
+      <text x="295" y="85" text-anchor="middle" font-family="var(--font-display)" font-size="12" font-weight="700" fill="var(--ink)">DRIVER</text>
+      <text x="295" y="103" text-anchor="middle" font-family="var(--font-mono)" font-size="9.5" fill="var(--ink-soft)">boost strategy,</text>
+      <text x="295" y="116" text-anchor="middle" font-family="var(--font-mono)" font-size="9.5" fill="var(--ink-soft)">throttle plan</text>
+
+      <!-- Lap -->
+      <rect x="440" y="55" width="290" height="80" rx="5" fill="var(--accent-soft)" stroke="var(--accent)"></rect>
+      <text x="585" y="80" text-anchor="middle" font-family="var(--font-display)" font-size="13" font-weight="700" fill="var(--accent-ink)">LAP (the FB+ solver)</text>
+      <text x="585" y="100" text-anchor="middle" font-family="var(--font-mono)" font-size="9.5" fill="var(--accent-ink)">fastest possible speed</text>
+      <text x="585" y="113" text-anchor="middle" font-family="var(--font-mono)" font-size="9.5" fill="var(--accent-ink)">at every point &#8594; speed trace,</text>
+      <text x="585" y="126" text-anchor="middle" font-family="var(--font-mono)" font-size="9.5" fill="var(--accent-ink)">sector times, lap time</text>
+
+      <line x1="170" y1="55" x2="215" y2="80" stroke="var(--ink-soft)" stroke-width="1.4" marker-end="url(#arrow)"></line>
+      <line x1="170" y1="135" x2="215" y2="105" stroke="var(--ink-soft)" stroke-width="1.4" marker-end="url(#arrow)"></line>
+      <line x1="370" y1="95" x2="435" y2="95" stroke="var(--ink-soft)" stroke-width="1.4" marker-end="url(#arrow)"></line>
+    </svg>
+    <div class="diagram-caption">TRACK + CAR + DRIVER ARE BUILT ONCE &middot; LAP COMBINES ALL THREE INTO ONE SPEED TRACE</div>
+  </div>
+
+  <nav class="toc" aria-label="Table of contents">
+    <div class="eyebrow">Contents</div>
+    <ol>
+      <li><a href="#s1">The Big Picture</a></li>
+      <li><a href="#s2">The Track: A Line Into Numbers</a></li>
+      <li><a href="#s3">Tires: How Much Grip, Really?</a></li>
+      <li><a href="#s4">Aerodynamics &amp; the Active Wing</a></li>
+      <li><a href="#s5">The Forward-Backward Solver</a></li>
+      <li><a href="#s6">The Powertrain</a></li>
+      <li><a href="#s7">Energy Management</a></li>
+      <li><a href="#s8">The 2026 Power Unit</a></li>
+      <li><a href="#s9">Checking the Model Is Right</a></li>
+      <li><a href="#s10">Glossary</a></li>
+    </ol>
+  </nav>
+
+  <!-- ============================================================ -->
+  <section class="chapter prose" id="s1">
+    <div class="section-num">Section 01</div>
+    <h2 class="section-title">The Big Picture</h2>
+
+    <p class="lede">A lap time simulator answers one question: if a car and driver were both driving as
+      fast as physically possible, how long would one lap take &mdash; and how fast would the car be
+      going at every point around the track?</p>
+
+    <p>It does <strong>not</strong> simulate a driver's hands and feet, tire smoke, or suspension
+      bouncing. Instead it asks, at every single point around the track: what is the fastest speed the
+      car could possibly be going right here, without losing control or running out of tire grip? String
+      those answers together and you get a full speed trace for the lap &mdash; and integrating time over
+      that speed trace gives you the lap time.</p>
+
+    <p>This is called a <strong>quasi-steady-state</strong> simulation. &ldquo;Quasi-steady&rdquo; means:
+      at each point, the car is treated as momentarily in a stable, unchanging state (so ordinary
+      force-balance equations apply), even though in reality it is constantly accelerating, braking, and
+      turning. Real Formula&nbsp;1 teams use exactly this kind of tool during car design, long before a
+      physical car exists, because it runs fast (a lap computes in well under a second) and it isolates
+      <em>pure vehicle capability</em> from driver skill.</p>
+
+    <p>The simulator is built from four cooperating objects, each with one clear job: the
+      <strong>Track</strong> turns a racing line into curvature and distance numbers; the
+      <strong>Car</strong> defines the vehicle's physical limits &mdash; tires, aero, engine, energy; the
+      <strong>Driver</strong> decides strategy, like when to spend the battery; and the <strong>Lap</strong>
+      is the solver that combines all three into one speed trace and a lap time.</p>
+
+    <div class="code-ref">
+      <span class="label">In the code</span>
+      <code>laptimesim/src/track.py</code> &rarr; <code>Track</code>,
+      <code>laptimesim/src/car.py</code> &rarr; <code>Car</code> (plus <code>CarHybrid</code>,
+      <code>CarHybrid2026</code>, <code>CarElectric</code>),
+      <code>laptimesim/src/driver.py</code> &rarr; <code>Driver</code>,
+      <code>laptimesim/src/lap.py</code> &rarr; <code>Lap</code>.
+      <code>main_laptimesim.py</code> builds all four and calls <code>Lap.simulate_lap()</code>.
+    </div>
+
+    <p>Every section below follows the order these objects are actually used: first the track is turned
+      into numbers, then the car's physical limits are defined, then the solver walks around the track
+      finding the fastest possible speed everywhere, and finally the energy system is layered on top.</p>
+  </section>
+
+  <!-- ============================================================ -->
+  <section class="chapter prose" id="s2">
+    <div class="section-num">Section 02</div>
+    <h2 class="section-title">The Track: Turning a Line on a Map into Numbers</h2>
+
+    <p>A track file starts as nothing more than a list of (x, y) coordinates tracing the racing line
+      &mdash; the path a car actually follows through a lap, hugging the inside of corners and using the
+      full width of the road on exit.</p>
+
+    <h3 class="sub-title">From points to a smooth curve</h3>
+    <p>A raw list of points is jagged. The simulator fits a smooth <strong>spline</strong> &mdash; a curve
+      built from connected cubic polynomial segments &mdash; through the raceline points, then walks along
+      that spline at equal, fixed distances (by default every 5&nbsp;metres) to produce a new, evenly
+      spaced set of points. This matters because the solver takes one calculation step per point, and
+      evenly spaced points mean every step covers the same distance, <code>stepsize</code>, no matter how
+      curvy or straight the track is there.</p>
+
+    <div class="code-ref">
+      <span class="label">In the code</span>
+      <code>Track.__prep_raceline()</code>, using the external <code>trajectory_planning_helpers</code>
+      library's <code>calc_splines</code> and <code>interp_splines</code>.
+    </div>
+
+    <p>Every point also gets a running distance from the start line, stored in <code>dists_cl</code> (the
+      <code>_cl</code> suffix means &ldquo;closed lap&rdquo; &mdash; it includes both the start and the
+      point back at the finish, so it has one more entry than every other array).</p>
+
+    <h3 class="sub-title">Curvature: how sharp is this corner, exactly?</h3>
+    <p>The single most important number describing a corner is its <strong>curvature</strong>, written
+      &kappa; (kappa) and measured in radians per metre &mdash; the reciprocal of the corner's radius:</p>
+
+    <div class="formula"><pre>&kappa; = 1 / R</pre></div>
+
+    <p>A gentle, sweeping corner has a large radius <code>R</code> and therefore a <em>small</em>
+      curvature. A tight hairpin has a small radius and a <em>large</em> curvature. A perfectly straight
+      section has infinite radius, so &kappa;&nbsp;=&nbsp;0. The simulator computes curvature at every
+      point directly from the spline's geometry, then lightly smooths it with a moving-average filter so
+      tiny wiggles in the raw raceline data don't produce unrealistic curvature spikes.</p>
+
+    <div class="code-ref">
+      <span class="label">In the code</span>
+      <code>Track.__prep_raceline()</code> computes <code>self.kappa</code> via
+      <code>trajectory_planning_helpers.calc_head_curv_an</code>, then smooths it with <code>conv_filt</code>.
+    </div>
+
+    <p>Curvature is the bridge between geometry and physics: a car travelling at speed <code>v</code>
+      around a corner of curvature &kappa; needs a sideways (<strong>centripetal</strong>) acceleration
+      of:</p>
+
+    <div class="formula"><pre>a_y = v&sup2; &middot; &kappa;</pre></div>
+
+    <p>This one equation is why curvature matters so much &mdash; every corner-speed calculation in the
+      whole simulator starts here. It comes directly from circular motion: an object moving at speed
+      <code>v</code> around a circle of radius <code>R</code> needs a centre-seeking acceleration of
+      <code>v&sup2;/R</code>, and since &kappa;&nbsp;=&nbsp;1/R, that's <code>v&sup2;&middot;&kappa;</code>.</p>
+
+    <h3 class="sub-title">Zones: DRS, pit lane, sectors</h3>
+    <p>The track file also marks special zones by distance: sector boundaries, a pit lane speed limit
+      zone, and (for pre-2026 cars) DRS activation/deactivation points &mdash; stored as indices into the
+      point arrays, found by locating whichever point's distance is closest to the zone's boundary.</p>
+
+    <div class="code-ref">
+      <span class="label">In the code</span>
+      <code>Track.__get_zone_bounds()</code>, <code>Track.__set_drs()</code>.
+    </div>
+  </section>
+
+  <!-- ============================================================ -->
+  <section class="chapter prose" id="s3">
+    <div class="section-num">Section 03</div>
+    <h2 class="section-title">Tires: How Much Grip Do You Actually Have?</h2>
+
+    <p class="lede">Everything a car does &mdash; accelerate, brake, turn &mdash; happens through four
+      small contact patches of rubber touching the road.</p>
+
+    <h3 class="sub-title">Weight isn't shared equally</h3>
+    <p>A car's weight is not spread evenly across all four tires all the time. Static distribution
+      (where the engine, driver, and battery sit), load transfer under acceleration/braking (weight
+      shifts front-to-back), load transfer while cornering (weight shifts side-to-side), and aerodynamic
+      downforce (Section 4) all change how hard each tire is pressed into the road. Each wheel's normal
+      load <code>F_z</code> is:</p>
+
+    <div class="formula"><pre>F_z = (static share of weight)
+      &plusmn; (longitudinal transfer term) &times; a_x
+      &plusmn; (lateral transfer term)      &times; a_y
+      +  (aero downforce term)        &times; v&sup2;</pre></div>
+
+    <p>with each transfer term's sign flipped between left/right or front/rear wheels to reflect which way
+      weight is currently moving.</p>
+
+    <div class="code-ref">
+      <span class="label">In the code</span>
+      <code>Car.__init__()</code> precomputes the constant parts (<code>f_z_calc_stat</code>), and
+      <code>Car.tire_force_pots()</code> assembles the full per-wheel loads at every solver step.
+    </div>
+
+    <h3 class="sub-title">Grip isn't a fixed number either</h3>
+    <p>The simplest friction model says the maximum force a tire can produce is
+      <code>F&nbsp;=&nbsp;&mu;&nbsp;&middot;&nbsp;F_z</code> &mdash; one constant times the load. Real
+      tires are more subtle: as load increases, the friction coefficient itself gradually drops (a heavily
+      loaded tire doesn't grip proportionally as well as a lightly loaded one). The simulator captures this
+      with a load-sensitive coefficient:</p>
+
+    <div class="formula"><pre>&mu;_x(F_z) = mux + dmux_dfz &times; (F_z &minus; F_z0)
+F_x_potential = &mu;_track &times; &mu;_x(F_z) &times; F_z</pre></div>
+
+    <p><code>F_z0</code> is a reference load the tire data was measured at, <code>mux</code> is the
+      friction coefficient <em>at</em> that load, and <code>dmux_dfz</code> is a small <strong>negative</strong>
+      number &mdash; so as <code>F_z</code> climbs above <code>F_z0</code>, the bracket shrinks. Available
+      force still <em>increases</em> with load overall, just not in a straight line.
+      <code>&mu;_track</code> represents how grippy the asphalt itself is (1.0 = full dry grip, lower when
+      wet).</p>
+
+    <div class="code-ref">
+      <span class="label">In the code</span>
+      <code>Car.tire_force_pots()</code>, using
+      <code>pars_tires["f"/"r"]["mux"/"muy"/"dmux_dfz"/"dmuy_dfz"/"fz_0"]</code>.
+    </div>
+
+    <h3 class="sub-title">The friction ellipse &mdash; you can't have it all at once</h3>
+    <p>A tire's grip is a shared budget. Force spent turning the car is force not available for
+      accelerating or braking. Picture braking/accelerating force on one axis and cornering force on the
+      other: the combination a tire can produce traces out an ellipse, not a square.</p>
+
+    <div class="formula"><pre>F_x_possible = F_x_potential &times; ( 1 &minus; (F_y / F_y_potential)^n )^(1/n)</pre></div>
+
+    <p>Start with the maximum straight-line force the tire could produce if it weren't cornering at all
+      (<code>F_x_potential</code>), then shrink it based on how much of the tire's sideways grip budget
+      is already spent (<code>F_y&nbsp;/&nbsp;F_y_potential</code>). At zero cornering force, the bracket
+      is 1 &mdash; full braking/accelerating force. At the cornering limit, the bracket hits zero &mdash;
+      nothing left over. The exponent <code>n</code> controls the exact shape of the ellipse.</p>
+
+    <div class="code-ref">
+      <span class="label">In the code</span>
+      <code>Car.calc_f_x_pot()</code>. Axle potentials combine according to drivetrain layout
+      (RWD/FWD/AWD), and <code>limit_braking_weak_side</code> optionally uses the weaker side's grip for
+      both wheels on an axle during braking, since a brake pedal &mdash; unlike a limited-slip
+      differential &mdash; can't discriminate between an inside and outside wheel.
+    </div>
+  </section>
+
+  <!-- ============================================================ -->
+  <section class="chapter prose" id="s4">
+    <div class="section-num">Section 04</div>
+    <h2 class="section-title">Aerodynamics: Downforce, Drag, and the Active Rear Wing</h2>
+
+    <h3 class="sub-title">The two forces air produces</h3>
+    <p>Air flowing over and under a moving car produces two forces, both proportional to the
+      <strong>square</strong> of speed &mdash; which is why aerodynamics barely matters at 30&nbsp;km/h
+      but dominates at 300&nbsp;km/h:</p>
+
+    <div class="formula"><pre>Downforce:  F_z = 0.5 &times; C_L &times; A &times; &rho; &times; v&sup2;
+Drag:       F_x = 0.5 &times; C_D &times; A &times; &rho; &times; v&sup2;</pre></div>
+
+    <p><code>C_L</code>/<code>C_D</code> are dimensionless shape coefficients, <code>A</code> a reference
+      area, &rho; (rho) air density. In this codebase, <code>C_L&times;A</code> and <code>C_D&times;A</code>
+      are always stored multiplied together as single numbers (<code>c_z_a_f</code>, <code>c_z_a_r</code>,
+      <code>c_w_a_body</code>), since the area is never needed on its own.</p>
+
+    <p>Downforce pushes the tires harder into the road, directly increasing grip (Section 3) &mdash;
+      this is why a race car can corner faster than plain tire grip alone would allow. Drag is pure cost:
+      a backward-pushing force the engine must overcome, which is why top speed on a straight is
+      ultimately a battle between engine power and drag.</p>
+
+    <div class="code-ref">
+      <span class="label">In the code</span>
+      <code>Car.air_res()</code> (drag), and the aero term inside <code>Car.tire_force_pots()</code>
+      (downforce).
+    </div>
+
+    <h3 class="sub-title">Front wing fixed, rear wing variable</h3>
+    <p>This simulator models the <strong>front wing as fixed</strong> (one constant coefficient) and the
+      <strong>rear wing as the only actuated surface</strong> &mdash; its angle of attack (AoA) can
+      change, and every rear-wing aero number is looked up from an <strong>AoA map</strong>: a small
+      table, usually built from CFD sweep data, listing <code>cz_a_r</code> (rear downforce coefficient)
+      and <code>cw_a_r</code> (rear drag coefficient) at a handful of tested wing angles.</p>
+
+    <div class="formula"><pre>aoa_deg,cz_a_r,cw_a_r
+0.0,0.720,0.156
+5.0,0.955,0.217
+10.0,1.190,0.278
+...</pre></div>
+
+    <p>Total drag is <code>c_w_a_body + cw_a_r(AoA)</code>; total downforce is
+      <code>c_z_a_f + cz_a_r(AoA)</code> &mdash; the front wing's contribution never changes, only the
+      rear's.</p>
+
+    <p><strong>Design choice &mdash; no interpolation.</strong> Earlier versions linearly interpolated
+      between rows of the AoA map for any angle, even untested ones. That was deliberately removed: a
+      wing's behaviour between two tested angles (especially near aerodynamic stall) isn't guaranteed to
+      fall neatly on a straight line, so guessing it can silently produce wrong numbers. The simulator now
+      requires an <strong>exact match</strong> to a tested row and raises a clear error &mdash; listing
+      every angle that <em>is</em> available &mdash; for anything else. Every number the simulator ever
+      reports for the rear wing came directly from real tested data, never a guess.</p>
+
+    <div class="code-ref">
+      <span class="label">In the code</span>
+      <code>laptimesim/src/aero_map.py</code> &rarr; <code>load_aero_map()</code> (reads the CSV) and
+      <code>lookup_aero_map()</code> (exact-match lookup, raises <code>ValueError</code> on any
+      non-tested angle).
+    </div>
+
+    <h3 class="sub-title">Finding the best angle automatically</h3>
+    <p>Because the rear wing's angle is looked up fresh at every point around the track (a per-point
+      array, <code>Track.rearwing_aoa</code>), it can differ in every corner and every straight &mdash;
+      exactly like a real actuated wing. Finding the best schedule automatically reuses data the simulator
+      already has: the curvature array from Section 2.</p>
+
+    <ol>
+      <li><strong>Segment the track.</strong> Label each point &ldquo;corner&rdquo; if |&kappa;| exceeds
+        a threshold, else &ldquo;straight&rdquo;; merge consecutive same-label points, and fold short
+        segments into a neighbour. Result: an ordered list like <em>Straight (0&ndash;330&nbsp;m)
+        &rarr; Corner (330&ndash;450&nbsp;m) &rarr; ...</em> &mdash; nothing invented, just grouped
+        curvature data. (<code>segments.identify_segments()</code>)</li>
+      <li><strong>Sweep every tested AoA, whole lap at a time.</strong> For each AoA the wing has real
+        data for, set the entire track to that one angle, run a full lap, and record &mdash; per segment
+        &mdash; the time spent there plus the aero numbers behind it.
+        (<code>segments.sweep_segment_aoa()</code>)</li>
+      <li><strong>Pick the winner per segment.</strong> The AoA giving the shortest time in each segment,
+        ties broken toward 0&deg;. (<code>segments.pick_best_aoa_per_segment()</code>)</li>
+      <li><strong>Assemble and re-simulate.</strong> Apply all winning angles as one schedule and run the
+        full lap once more &mdash; the real, achievable lap time, not just a sum of independently optimal
+        segments (since a car's speed entering a segment depends on how the previous one was driven).
+        (<code>main_aero_sweep.py</code> &rarr; <code>run_aero_sweep()</code>)</li>
+    </ol>
+
+    <h3 class="sub-title">Reading the trade-off: aero balance and L/D</h3>
+    <div class="formula"><pre>Aero balance (front %) = c_z_a_f / (c_z_a_f + cz_a_r(AoA))  &times;  100
+L/D                     = (c_z_a_f + cz_a_r(AoA)) / (c_w_a_body + cw_a_r(AoA))</pre></div>
+
+    <p>Since the front wing never changes, <strong>aero balance</strong> directly shows how the rear
+      wing's setting shifts front-to-rear grip: low AoA shifts balance toward the front (more relative
+      front grip, biasing toward understeer); high AoA shifts it toward the rear (biasing toward
+      oversteer, easier rotation, lighter front). <strong>L/D</strong> is a simple efficiency score
+      &mdash; downforce earned per unit of drag paid.</p>
+  </section>
+
+  <!-- ============================================================ -->
+  <section class="chapter prose" id="s5">
+    <div class="section-num">Section 05</div>
+    <h2 class="section-title">The Forward-Backward Solver: How a Lap Actually Gets Calculated</h2>
+
+    <p class="lede">This is the heart of the whole simulator: the algorithm that walks around the track,
+      point by point, deciding the fastest possible speed at every one. It's called the
+      <strong>Forward-Backward-Plus (FB+)</strong> method.</p>
+
+    <h3 class="sub-title">The core idea</h3>
+    <p>At any point, a car's speed is limited by one of two things. First: how much grip is left over for
+      cornering right now &mdash; if this is the limit, it's a genuine <strong>corner-speed
+      limit</strong>, the car literally cannot go any faster here without sliding off. Second: how much
+      braking is needed <em>before</em> an upcoming corner-speed limit, worked out backward from it &mdash;
+      a car can't teleport to a slower speed, it has to decelerate over distance, itself limited by tire
+      grip.</p>
+
+    <p>So the solver makes two passes that constantly interact: a <strong>forward pass</strong>
+      accelerating as hard as engine, tires, and speed limits allow, one small step at a time; and a
+      <strong>backward pass</strong>, triggered whenever the forward pass reaches a point it cannot
+      physically enter at its current speed, working backward from that limiting point to find how far
+      back braking needed to start.</p>
+
+    <div class="code-ref">
+      <span class="label">In the code</span>
+      <code>Lap.simulate_lap()</code> calls the private <code>Lap.__fbplus()</code>, containing this
+      entire two-pass loop.
+    </div>
+
+    <h3 class="sub-title">Finding the cornering speed limit: binary search</h3>
+    <p>Before the forward pass begins, the solver needs the theoretical maximum cornering speed at
+      <code>a_x&nbsp;=&nbsp;0</code>. There's no simple formula: tire grip depends on load, load depends
+      on downforce, downforce depends on speed &mdash; the very thing being solved for. Instead of solving
+      algebraically, the simulator uses <strong>binary search</strong>: try a candidate speed, check
+      whether the tires could sustain that cornering force (with enough grip left to coast against drag),
+      then narrow the range &mdash; achievable means try higher next, not achievable means try lower.</p>
+
+    <p>Each check halves the remaining range, so instead of testing hundreds of candidate speeds one by
+      one, the answer converges in about 9&ndash;10 checks (2&sup1;&#8304;&nbsp;&asymp;&nbsp;1000, roughly
+      matching the 546-speed search grid used here) &mdash; dramatically faster than a brute-force scan,
+      at essentially the same accuracy.</p>
+
+    <div class="code-ref">
+      <span class="label">In the code</span>
+      <code>Car.v_max_cornering()</code>. The same pattern reappears in <code>Car.calc_max_ax()</code>,
+      finding maximum longitudinal acceleration at a given cornering load.
+    </div>
+
+    <h3 class="sub-title">The forward pass: kinematics, one step at a time</h3>
+    <p>Once safe to accelerate, the solver finds the maximum acceleration the tires allow, compares it to
+      what the powertrain can actually deliver (Section 6), takes whichever is smaller, then steps
+      velocity forward using constant-acceleration kinematics over the small step distance
+      <code>&Delta;s</code>:</p>
+
+    <div class="formula"><pre>v[i+1]&sup2; = v[i]&sup2; + 2 &middot; a_x &middot; &Delta;s</pre></div>
+
+    <p>The same equation from an introductory physics class (<code>v&sup2; = v&#8320;&sup2; + 2as</code>)
+      &mdash; exact for constant acceleration, and since each step covers only a few metres, treating
+      acceleration as constant within one step is an accurate approximation.</p>
+
+    <div class="code-ref">
+      <span class="label">In the code</span>
+      <code>Lap.__fbplus()</code>, &ldquo;CASE 1&rdquo; branch.
+    </div>
+
+    <h3 class="sub-title">The backward pass: braking into a corner</h3>
+    <p>When the forward pass reaches a point too fast for the upcoming corner, the solver sets the speed
+      <em>at</em> that point to the correct cornering limit, then repeatedly asks: what speed must the car
+      have had one step earlier to slow down to the speed already known here, under maximum braking?</p>
+
+    <p>Braking force depends on tire load, which depends on deceleration <em>and</em> speed &mdash; again
+      coupled equations with no clean formula. So the solver iterates: guess a speed for the earlier
+      point, compute achievable deceleration, get a new candidate, repeat. Because a plain
+      guess&nbsp;&rarr;&nbsp;refine loop can bounce around indecisively, the solver
+      <strong>averages every guess made so far</strong> rather than trusting only the newest one &mdash; a
+      damping trick that settles the iteration smoothly. It stops once consecutive guesses differ by less
+      than a small tolerance.</p>
+
+    <div class="formula"><pre>guess again &rarr; average all guesses so far &rarr; change &lt; tol? &rarr; done : repeat</pre></div>
+
+    <p>Backward stepping continues until it reaches a point where the already-known forward-pass speed is
+      already lower than braking would require &mdash; the two passes agree and merge, and the solver
+      resumes forward from there.</p>
+
+    <div class="code-ref">
+      <span class="label">In the code</span>
+      <code>Lap.__fbplus()</code>, &ldquo;CASE 2&rdquo; branch, particularly the inner
+      <code>while True:</code> convergence loop.
+    </div>
+
+    <h3 class="sub-title">Putting it together</h3>
+    <p>Across one full lap, the solver alternates between these two modes dozens of times &mdash;
+      accelerating out of every corner, hitting a ceiling, braking backward into the next one, repeating
+      &mdash; until every point around the closed lap has a self-consistent speed. Integrating time across
+      the finished profile (<code>t[i+1] = t[i] + 2&middot;&Delta;s / (v[i] + v[i+1])</code>, distance
+      divided by the average speed at each end of the step) gives sector times and the final lap time.</p>
+  </section>
+
+  <!-- ============================================================ -->
+  <section class="chapter prose" id="s6">
+    <div class="section-num">Section 06</div>
+    <h2 class="section-title">The Powertrain: Turning Fuel and Electricity into Motion</h2>
+
+    <h3 class="sub-title">The engine's power curve</h3>
+    <p>A real engine's maximum power isn't constant &mdash; it rises to a peak somewhere mid-range and
+      falls off at both very low and very high revs. Rather than storing a huge table of measured values,
+      the simulator fits a smooth cubic curve through four known facts: power at the bottom of the usable
+      range (<code>n_begin</code>) equals <code>pow_max&nbsp;&minus;&nbsp;pow_diff</code>; power at the
+      top (<code>n_end</code>) equals the same; power peaks at <code>n_max</code>, reaching
+      <code>pow_max</code>; and the slope is exactly zero at that peak.</p>
+
+    <p>Four facts uniquely determine a cubic polynomial (<code>a&middot;n&sup3; + b&middot;n&sup2; +
+      c&middot;n + d</code>), so the simulator sets those four conditions up as a small system of linear
+      equations and solves for <code>a, b, c, d</code> directly &mdash; a one-time calculation done when
+      the car is first loaded.</p>
+
+    <div class="code-ref">
+      <span class="label">In the code</span>
+      <code>CarHybrid.__init__()</code> builds the matrix and solves it (<code>numpy.linalg.solve</code>,
+      stored as <code>z_pow_engine</code>); <code>CarHybrid.__power_engine()</code> evaluates the
+      resulting cubic at any rev speed.
+    </div>
+
+    <h3 class="sub-title">Choosing a gear</h3>
+    <p>Torque and power depend on engine revs, which depend on road speed <em>and</em> which gear is
+      selected. At every point, the solver works out what revs each available gear would produce at the
+      current road speed, and picks the highest gear whose revs stay below that gear's shift point &mdash;
+      mirroring how a real driver upshifts just before the rev limiter.</p>
+
+    <div class="code-ref"><span class="label">In the code</span> <code>Car.find_gear()</code>.</div>
+
+    <h3 class="sub-title">Splitting torque between engine and electric motor</h3>
+    <p>When more force is needed than the engine alone can provide, the electric motor fills the gap
+      &mdash; but only if energy remains in the battery, the driver's strategy currently allows boosting
+      here (Section 7), and the car is above a minimum speed. The engine is always tried first, the motor
+      only tops up whatever's left over:</p>
+
+    <div class="formula"><pre>if required torque &le; engine's max torque:
+    engine alone supplies it
+elif required torque &le; engine max + motor max  AND  boosting allowed:
+    engine maxed out, motor supplies exactly the remainder
+else:
+    both maxed out (car can't quite reach the requested torque)</pre></div>
+
+    <div class="code-ref"><span class="label">In the code</span> <code>CarHybrid.calc_torque_distr()</code>.</div>
+  </section>
+
+  <!-- ============================================================ -->
+  <section class="chapter prose" id="s7">
+    <div class="section-num">Section 07</div>
+    <h2 class="section-title">Energy Management: The Battery's Story Around the Lap</h2>
+
+    <h3 class="sub-title">Tracking the battery like a bank balance</h3>
+    <p>The car's battery charge is tracked as a single running number, <code>es</code> (energy storage,
+      in joules), starting from <code>initial_energy</code> at the beginning of the lap. Every step
+      either withdraws (electric motor drive) or deposits (recuperation), exactly like a bank balance:</p>
+
+    <div class="formula"><pre>es[i+1] = es[i] + (energy recuperated this step) &minus; (energy drawn to drive the motor this step)</pre></div>
+
+    <p>Energy drawn to power the motor accounts for the motor's own efficiency loss &mdash; driving the
+      wheels with, say, 100,000&nbsp;joules of mechanical work costs <em>more</em> than that pulled from
+      the battery, since some energy is lost as heat:</p>
+
+    <div class="formula"><pre>electrical power drawn = (2&pi; &middot; revs &middot; motor torque) / motor efficiency</pre></div>
+
+    <div class="code-ref">
+      <span class="label">In the code</span>
+      <code>Car.power_demand_e_motor_drive()</code>, and the <code>es_cl</code> bookkeeping inside
+      <code>Lap.__fbplus()</code>.
+    </div>
+
+    <h3 class="sub-title">Two ways to recuperate energy</h3>
+    <p><strong>Braking regeneration</strong> (all cars with a motor) &mdash; while slowing down, some
+      braking force can come from the motor acting as a generator instead of the friction brakes,
+      capturing kinetic energy that would otherwise become heat in the brake discs:</p>
+
+    <div class="formula"><pre>energy recuperated this step = &eta;_recup &times; |braking force| &times; step distance</pre></div>
+
+    <p>capped at a per-lap maximum that depends on the car's powertrain generation (Section 8).</p>
+
+    <p><strong>Exhaust-driven recuperation</strong> (pre-2026 F1 hybrids only) &mdash; an
+      &ldquo;electric turbocharger&rdquo;, the real-world <strong>MGU-H</strong>, recovers energy
+      directly from exhaust gas while the engine is producing power, independent of braking:</p>
+
+    <div class="formula"><pre>energy recuperated this step = &eta;_MGU-H &times; (engine revs &times; engine torque &times; 2&pi;) &times; step time</pre></div>
+
+    <div class="code-ref">
+      <span class="label">In the code</span>
+      <code>Car.recuperation_mguh()</code> &mdash; see Section 8 for why this now lives on the vehicle
+      class rather than being hardcoded into the solver.
+    </div>
+
+    <h3 class="sub-title">Deciding when to spend the battery</h3>
+    <p>The <code>Driver</code> class decides, before the lap is solved, which points on track are allowed
+      to use electric boost, following one of several strategies: <strong>FCFB</strong> (&ldquo;First
+      Come, First Boost&rdquo;) allows boost everywhere; <strong>LBP</strong> (&ldquo;Longest time to
+      Brake Point&rdquo;) spends the battery first at points furthest from the next braking zone;
+      <strong>LS</strong> (&ldquo;Lowest Speed&rdquo;) spends it first where the car is slowest, where an
+      extra push makes the biggest relative difference.</p>
+
+    <div class="code-ref">
+      <span class="label">In the code</span>
+      <code>Driver.calc_em_boost_use()</code>, dispatching to <code>__strategy_lbp()</code> /
+      <code>__strategy_ls()</code>.
+    </div>
+
+    <h3 class="sub-title">Seeing it on screen</h3>
+    <p>The GUI's Energy Deployment tab plots exactly this bookkeeping: battery charge against distance, a
+      filled red/green trace of net deployment vs. recuperation power, and the same signal painted onto a
+      map of the track, so it's visible at a glance which corners and straights draw the battery down and
+      which top it back up.</p>
+
+    <div class="code-ref">
+      <span class="label">In the code</span>
+      <code>gui_laptimesim.py</code> &rarr; <code>LapTimeSimGUI._show_energy_results()</code>.
+    </div>
+  </section>
+
+  <!-- ============================================================ -->
+  <section class="chapter prose" id="s8">
+    <div class="section-num">Section 08</div>
+    <h2 class="section-title">The 2026 Power Unit: What Changed and Why</h2>
+
+    <p>Formula&nbsp;1's 2026 technical regulations rewrite the hybrid system significantly. The simulator
+      models this as a <strong>new vehicle class</strong> rather than new numbers in an existing one, so
+      older cars, electric cars, and future regulation eras can all keep working side by side without any
+      of them needing to know about the others.</p>
+
+    <div class="table-wrap">
+      <table>
+        <thead>
+          <tr><th>&nbsp;</th><th>Pre-2026 (<code>CarHybrid</code>)</th><th>2026-spec (<code>CarHybrid2026</code>)</th></tr>
+        </thead>
+        <tbody>
+          <tr><td>MGU-K power</td><td class="num">up to 120&nbsp;kW</td><td class="num reg-yes">up to 350&nbsp;kW</td></tr>
+          <tr><td>MGU-H (exhaust recuperation)</td><td>present, real formula</td><td class="reg-yes">removed entirely (always 0)</td></tr>
+          <tr><td>ICE power</td><td class="num">~550&ndash;735&nbsp;kW</td><td class="num reg-yes">~400&nbsp;kW (roughly 50/50 split)</td></tr>
+          <tr><td>Minimum weight</td><td>not enforced</td><td class="reg-yes">768&nbsp;kg, enforced</td></tr>
+          <tr><td>Fuel flow</td><td>not enforced</td><td class="reg-yes">70&nbsp;kg/h, enforced</td></tr>
+          <tr><td>DRS</td><td>present (<code>drs_factor</code>)</td><td class="reg-yes">removed &mdash; replaced by the continuous rear-wing AoA schedule (Section 4)</td></tr>
+        </tbody>
+      </table>
+    </div>
+
+    <p><code>CarHybrid2026</code> is a Python subclass of <code>CarHybrid</code> &mdash; it inherits
+      essentially all of the underlying physics (Section 6's power curve fitting and torque-splitting,
+      Section 7's energy bookkeeping, are identical code, since none of that changes under the new rules).
+      Only two things are overridden: <strong>1)</strong> <code>recuperation_mguh()</code> always returns
+      <code>0.0</code>, because the mechanism it represents no longer physically exists; <strong>2)</strong>
+      a validation step, run once at load time, checks the vehicle file's numbers against the real
+      regulation limits and raises a clear error immediately if any are violated &mdash; so a
+      misconfigured vehicle file fails loudly rather than quietly producing an illegal, too-fast lap
+      time.</p>
+
+    <div class="code-ref">
+      <span class="label">In the code</span>
+      <code>laptimesim/src/car_hybrid_2026.py</code>.
+    </div>
+
+    <p>This is also why the exhaust-recuperation formula (Section 7) was moved <em>out</em> of the
+      generic <code>Lap</code> solver and <em>into</em> the <code>Car</code> class hierarchy as
+      <code>recuperation_mguh()</code> &mdash; before this change, <code>lap.py</code> directly checked
+      <code>if series&nbsp;==&nbsp;'F1'</code>, meaning the general-purpose solver secretly knew about one
+      specific regulation era's hardware. Now the solver just asks the car object &ldquo;how much do you
+      recuperate from this?&rdquo; and every powertrain generation answers for itself.</p>
+  </section>
+
+  <!-- ============================================================ -->
+  <section class="chapter prose" id="s9">
+    <div class="section-num">Section 09</div>
+    <h2 class="section-title">Checking the Model Is Actually Right</h2>
+
+    <p>A physics model is only useful if it's trustworthy. Three checks run throughout this codebase:</p>
+
+    <p><strong>Regression testing.</strong> <code>test_laptimesim.py</code> runs a complete lap on a
+      reference track and vehicle, then compares the resulting speed trace, point by point, against a
+      saved reference result using <code>numpy.allclose</code> (equal within a tiny floating-point
+      tolerance). Any change to the solver, tire model, aero model, or energy code must still reproduce
+      this exact result &mdash; proving a refactor (like moving the MGU-H formula in Section 8) didn't
+      silently change any car's actual behaviour.</p>
+
+    <p><strong>Physical plausibility checks.</strong> After any new feature (like the AoA sweep in
+      Section 4), its output is checked against basic physical intuition: do tight corners prefer higher
+      downforce? Do long straights prefer lower drag? Does the assembled active-aero schedule never
+      perform worse than the single best fixed wing angle? All were explicitly verified against real
+      sweep output while building the feature.</p>
+
+    <p><strong>Validation against real-world regulation numbers.</strong> The 2026 power unit model
+      doesn't just use plausible-looking numbers; its class enforces the actual published FIA limits, so a
+      car built from it structurally cannot represent an illegal power unit.</p>
+  </section>
+
+  <!-- ============================================================ -->
+  <section class="chapter prose" id="s10">
+    <div class="section-num">Section 10</div>
+    <h2 class="section-title">Glossary</h2>
+
+    <div class="table-wrap">
+      <table>
+        <thead><tr><th>Symbol / term</th><th>Meaning</th></tr></thead>
+        <tbody>
+          <tr><td><code>v</code></td><td>Speed, metres per second</td></tr>
+          <tr><td><code>a_x</code>, <code>a_y</code></td><td>Longitudinal and lateral acceleration, m/s&sup2;</td></tr>
+          <tr><td>&kappa; (kappa)</td><td>Curvature of the track at a point, 1/metres (large = sharp corner)</td></tr>
+          <tr><td><code>F_z</code></td><td>Normal (vertical) load on a tire, in newtons</td></tr>
+          <tr><td><code>F_x</code>, <code>F_y</code></td><td>Longitudinal and lateral tire force, in newtons</td></tr>
+          <tr><td>&mu; (mu)</td><td>Coefficient of friction &mdash; force per newton of vertical load</td></tr>
+          <tr><td><code>C_L</code>, <code>C_D</code></td><td>Aerodynamic downforce and drag coefficients</td></tr>
+          <tr><td>&rho; (rho)</td><td>Air density, kg/m&sup3;</td></tr>
+          <tr><td>AoA</td><td>Angle of Attack &mdash; the rear wing's angle relative to the airflow</td></tr>
+          <tr><td><code>cz_a_r</code>, <code>cw_a_r</code></td><td>Rear wing downforce/drag coefficients, already multiplied by wing area</td></tr>
+          <tr><td>MGU-K</td><td>Motor Generator Unit &ndash; Kinetic: the main electric motor/generator</td></tr>
+          <tr><td>MGU-H</td><td>Motor Generator Unit &ndash; Heat: exhaust-driven generator, removed for 2026</td></tr>
+          <tr><td>ERS</td><td>Energy Recovery System &mdash; battery + MGU-K (+ MGU-H, pre-2026)</td></tr>
+          <tr><td><code>es</code></td><td>Energy storage &mdash; battery's current charge, in joules</td></tr>
+          <tr><td>DRS</td><td>Drag Reduction System, a movable rear-wing flap (pre-2026 only)</td></tr>
+          <tr><td>FB+</td><td>Forward-Backward-Plus, the two-pass lap-solving algorithm</td></tr>
+          <tr><td>Quasi-steady-state</td><td>Treating the car as momentarily balanced at every point, not continuously dynamic</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  <footer class="colophon">
+    This document describes the simulator as of the rear-wing active-aero and 2026 power-unit work. Every
+    formula above is traceable to a specific function in the codebase &mdash; the &ldquo;In the code&rdquo;
+    notes throughout point to the exact source.
+  </footer>
+
+</div>

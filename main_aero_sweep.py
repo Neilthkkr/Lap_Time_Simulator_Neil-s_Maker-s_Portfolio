@@ -186,7 +186,7 @@ def plot_results(data: dict) -> None:
     plt.show()
 
     # aero balance (front %) vs. distance for the chosen schedule
-    cz_a_r, _ = laptimesim.src.aero_map.interp_aero_map(track.rearwing_aoa, car.pars_general["rearwing_aero_map"])
+    cz_a_r, _ = laptimesim.src.aero_map.lookup_aero_map(track.rearwing_aoa, car.pars_general["rearwing_aero_map"])
     c_z_a_f = car.pars_general["c_z_a_f"]
     balance_front_pct = 100.0 * c_z_a_f / (c_z_a_f + cz_a_r)
 

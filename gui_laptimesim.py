@@ -15,6 +15,8 @@ import subprocess
 import sys
 import threading
 import tkinter as tk
+import configparser
+import json
 from tkinter import ttk, messagebox
 
 import numpy as np
@@ -24,6 +26,7 @@ from matplotlib.backends.backend_tkagg import FigureCanvasTkAgg
 from matplotlib.figure import Figure
 from matplotlib.colors import Normalize
 
+import laptimesim
 import main_laptimesim
 import main_aero_sweep
 
@@ -48,7 +51,30 @@ def list_vehicles() -> list:
 
 
 def series_from_vehicle(vehicle_filename: str) -> str:
-    return "FE" if vehicle_filename.upper().startswith("FE") else "F1"
+    name_upper = vehicle_filename.upper()
+
+    if name_upper.startswith("FE"):
+        return "FE"
+    elif name_upper.startswith("F1_2026"):
+        return "F1_2026"
+    else:
+        return "F1"
+
+
+def load_vehicle_aoa_values(vehicle_filename: str) -> np.ndarray:
+    """Reads a vehicle's rear wing AoA map and returns the exact AoA values (in deg) it was tested at. Since
+    aero_map.lookup_aero_map() requires an exact match (no interpolation), these are the only AoA values that
+    can be used in an AoA sweep for this vehicle."""
+
+    parfilepath = os.path.join(VEHICLES_PATH, vehicle_filename)
+    parser = configparser.ConfigParser()
+    parser.read(parfilepath)
+    pars = json.loads(parser.get("VEH_PARS", "veh_pars"))
+
+    aero_map_filepath = os.path.join(VEHICLES_PATH, "aero_maps", pars["general"]["rearwing_aero_map_file"])
+    aero_map = laptimesim.src.aero_map.load_aero_map(aero_map_filepath)
+
+    return aero_map["aoa_deg"]
 
 
 class LapTimeSimGUI(tk.Tk):
@@ -58,7 +84,9 @@ class LapTimeSimGUI(tk.Tk):
         self.geometry("1200x750")
 
         self.result_queue = queue.Queue()
+        self.aoa_table_values = None
         self._build_widgets()
+        self._refresh_aoa_values()
         self.after(100, self._poll_queue)
 
     # ------------------------------------------------------------------ UI
@@ -151,27 +179,23 @@ class LapTimeSimGUI(tk.Tk):
         ttk.Label(controls, text="Rear Wing AoA Sweep", font=("", 11, "bold")).grid(
             row=22, column=0, columnspan=2, sticky="w")
         ttk.Label(controls, text="Finds the best rear wing AoA per track segment (straight/corner) and\n"
-                                 "builds a corner-by-corner active-aero schedule.",
+                                 "builds a corner-by-corner active-aero schedule. The sweep always uses every\n"
+                                 "AoA the selected vehicle's wing map was actually tested at -- no interpolated\n"
+                                 "or made-up values are used.",
                  wraplength=220, foreground="#555").grid(row=23, column=0, columnspan=2, sticky="w", pady=(0, 4))
 
-        ttk.Label(controls, text="AoA min (deg)").grid(row=24, column=0, sticky="w")
-        self.aoa_min_var = tk.DoubleVar(value=-10.0)
-        ttk.Entry(controls, textvariable=self.aoa_min_var, width=8).grid(row=24, column=1, sticky="w")
-
-        ttk.Label(controls, text="AoA max (deg)").grid(row=25, column=0, sticky="w")
-        self.aoa_max_var = tk.DoubleVar(value=15.0)
-        ttk.Entry(controls, textvariable=self.aoa_max_var, width=8).grid(row=25, column=1, sticky="w")
-
-        ttk.Label(controls, text="AoA steps").grid(row=26, column=0, sticky="w")
-        self.aoa_steps_var = tk.IntVar(value=6)
-        ttk.Entry(controls, textvariable=self.aoa_steps_var, width=8).grid(row=26, column=1, sticky="w")
+        ttk.Label(controls, text="Tested AoA values (deg):").grid(row=24, column=0, columnspan=2, sticky="w",
+                                                                    pady=(4, 0))
+        self.aoa_values_var = tk.StringVar(value="(select a vehicle)")
+        ttk.Label(controls, textvariable=self.aoa_values_var, wraplength=220, foreground="#555",
+                 font=("Courier", 9)).grid(row=25, column=0, columnspan=2, sticky="w")
 
         self.sweep_button = ttk.Button(controls, text="Run AoA Sweep", command=self._on_run_aero_sweep)
-        self.sweep_button.grid(row=27, column=0, columnspan=2, sticky="we", pady=(6, 5))
+        self.sweep_button.grid(row=26, column=0, columnspan=2, sticky="we", pady=(6, 5))
 
         self.status_var = tk.StringVar(value="Ready.")
         ttk.Label(controls, textvariable=self.status_var, wraplength=220, foreground="#555").grid(
-            row=28, column=0, columnspan=2, sticky="w")
+            row=27, column=0, columnspan=2, sticky="w")
 
         controls.columnconfigure(0, weight=1)
         controls.columnconfigure(1, weight=1)
@@ -213,6 +237,18 @@ class LapTimeSimGUI(tk.Tk):
         self.sweep_canvas = FigureCanvasTkAgg(self.sweep_figure, master=sweep_plot_frame)
         self.sweep_canvas.get_tk_widget().pack(fill=tk.BOTH, expand=True)
 
+        energy_tab = ttk.Frame(self.results_notebook, padding=(10, 10, 0, 0))
+        self.results_notebook.add(energy_tab, text="Energy Deployment")
+
+        self.energy_summary_var = tk.StringVar(
+            value="Run a simulation to see where the battery is deployed/recuperated around the lap.")
+        ttk.Label(energy_tab, textvariable=self.energy_summary_var, font=("Courier", 11), justify="left").pack(
+            anchor="w", pady=(0, 5))
+
+        self.energy_figure = Figure(figsize=(8, 6.5), dpi=100)
+        self.energy_canvas = FigureCanvasTkAgg(self.energy_figure, master=energy_tab)
+        self.energy_canvas.get_tk_widget().pack(fill=tk.BOTH, expand=True)
+
     def _fmt_var(self, double_var: tk.DoubleVar) -> tk.StringVar:
         s = tk.StringVar()
 
@@ -225,6 +261,25 @@ class LapTimeSimGUI(tk.Tk):
 
     def _on_vehicle_change(self, _event=None):
         self.series_var.set(series_from_vehicle(self.vehicle_var.get()))
+        self._refresh_aoa_values()
+
+    def _refresh_aoa_values(self):
+        """Loads the selected vehicle's rear wing AoA map and updates the sweep controls to reflect exactly the
+        AoA values it was tested at (the only values a sweep can legally use, since interpolation is disabled)."""
+
+        vehicle = self.vehicle_var.get()
+
+        if not vehicle:
+            self.aoa_table_values = None
+            self.aoa_values_var.set("(select a vehicle)")
+            return
+
+        try:
+            self.aoa_table_values = load_vehicle_aoa_values(vehicle)
+            self.aoa_values_var.set(", ".join("%g" % v for v in self.aoa_table_values))
+        except Exception as exc:  # noqa: BLE001 - surface any error to the GUI
+            self.aoa_table_values = None
+            self.aoa_values_var.set("(failed to load: %s)" % exc)
 
     # --------------------------------------------------------------- run
     def _build_opts(self):
@@ -260,7 +315,7 @@ class LapTimeSimGUI(tk.Tk):
             "yellow_s2": False,
             "yellow_s3": False,
             "yellow_throttle": 0.3,
-            "initial_energy": 4.0e6 if series == "F1" else 4.58e6,
+            "initial_energy": 4.58e6 if series == "FE" else 4.0e6,
             "em_strategy": self.em_strategy_var.get(),
             "use_recuperation": self.use_recuperation_var.get(),
             "use_lift_coast": self.use_lift_coast_var.get(),
@@ -315,13 +370,10 @@ class LapTimeSimGUI(tk.Tk):
             messagebox.showwarning("Missing selection", "Please select both a track and a vehicle.")
             return
 
-        aoa_min = self.aoa_min_var.get()
-        aoa_max = self.aoa_max_var.get()
-        aoa_steps = self.aoa_steps_var.get()
-
-        if aoa_steps < 2 or aoa_min >= aoa_max:
-            messagebox.showwarning("Invalid AoA range",
-                                   "AoA min must be less than AoA max, and steps must be at least 2.")
+        if self.aoa_table_values is None or self.aoa_table_values.size < 2:
+            messagebox.showwarning("No AoA data",
+                                   "The selected vehicle's rear wing AoA map has fewer than 2 tested angles, so "
+                                   "no meaningful sweep can be run.")
             return
 
         self.sweep_button.state(["disabled"])
@@ -337,7 +389,9 @@ class LapTimeSimGUI(tk.Tk):
             "use_print_result": False,
         }
 
-        aoa_range = np.linspace(aoa_min, aoa_max, aoa_steps)
+        # sweep exactly the AoA values the vehicle's wing was tested at -- interpolation is disabled everywhere
+        # in the simulator, so any other value would raise an error
+        aoa_range = self.aoa_table_values
 
         thread = threading.Thread(
             target=self._run_aero_sweep_worker,
@@ -429,6 +483,76 @@ class LapTimeSimGUI(tk.Tk):
 
         self.figure.tight_layout()
         self.canvas.draw()
+
+        self._show_energy_results(lap)
+
+    def _show_energy_results(self, lap):
+        track = lap.trackobj
+
+        dists = track.dists_cl[:-1]
+        es_kj = lap.es_cl[:-1] / 1000.0
+
+        # net power into/out of the battery over each step: positive = net recuperation (charging),
+        # negative = net deployment (discharging) -- derived directly from the energy-storage state the solver
+        # already tracks, so it reflects every recuperation/deployment path the car has (braking regen, MGU-H
+        # proxy if present, etc.) without needing to know the specific powertrain's internals
+        dt = np.diff(lap.t_cl)
+        net_power_kw = np.diff(lap.es_cl) / dt / 1000.0
+
+        es_deltas = np.diff(lap.es_cl)
+        e_deployed_kj = -np.sum(es_deltas[es_deltas < 0.0]) / 1000.0
+        e_recup_kj = np.sum(es_deltas[es_deltas > 0.0]) / 1000.0
+
+        summary = (
+            "Battery energy: start %.0f kJ -> end %.0f kJ   |   Deployed: %.0f kJ   Recuperated: %.0f kJ"
+            % (es_kj[0], lap.es_cl[-1] / 1000.0, e_deployed_kj, e_recup_kj)
+        )
+        self.energy_summary_var.set(summary)
+
+        self.energy_figure.clear()
+
+        ax_es = self.energy_figure.add_subplot(221)
+        ax_es.plot(dists, es_kj, color="tab:purple")
+        ax_es.set_xlabel("distance in m")
+        ax_es.set_ylabel("battery energy in kJ")
+        ax_es.set_title("Battery energy state", fontsize=9)
+        ax_es.grid(True, alpha=0.3)
+
+        ax_pow = self.energy_figure.add_subplot(222)
+        ax_pow.axhline(0.0, color="k", linewidth=0.8)
+        ax_pow.fill_between(dists, net_power_kw, 0.0, where=(net_power_kw < 0.0),
+                            color="tab:red", alpha=0.6, step=None, interpolate=True, label="deploying")
+        ax_pow.fill_between(dists, net_power_kw, 0.0, where=(net_power_kw >= 0.0),
+                            color="tab:green", alpha=0.6, step=None, interpolate=True, label="recuperating")
+        ax_pow.set_xlabel("distance in m")
+        ax_pow.set_ylabel("net battery power in kW")
+        ax_pow.set_title("Deployment (red) / recuperation (green)", fontsize=9)
+        ax_pow.legend(fontsize="small")
+        ax_pow.grid(True, alpha=0.3)
+
+        # track map colored by net battery power -- red where the battery is being deployed, green/blue where
+        # it is recuperating, so it's visible at a glance which corners/straights draw down vs. refill the battery
+        ax_map = self.energy_figure.add_subplot(223)
+        x = track.raceline[:, 0]
+        y = track.raceline[:, 1]
+        pow_abs_max = float(np.max(np.abs(net_power_kw))) if net_power_kw.size else 1.0
+        norm = Normalize(vmin=-pow_abs_max, vmax=pow_abs_max) if pow_abs_max > 0.0 else None
+        sc = ax_map.scatter(x, y, c=net_power_kw[:len(x)], cmap="RdYlGn", norm=norm, s=6)
+        ax_map.set_aspect("equal", adjustable="datalim")
+        ax_map.set_xlabel("x in m")
+        ax_map.set_ylabel("y in m")
+        ax_map.set_title("Deployment by track position", fontsize=9)
+        self.energy_figure.colorbar(sc, ax=ax_map, label="net battery power in kW", shrink=0.8)
+
+        ax_torque = self.energy_figure.add_subplot(224)
+        ax_torque.plot(dists, lap.m_e_motor, color="tab:orange")
+        ax_torque.set_xlabel("distance in m")
+        ax_torque.set_ylabel("e-motor torque in Nm")
+        ax_torque.set_title("E-motor torque command", fontsize=9)
+        ax_torque.grid(True, alpha=0.3)
+
+        self.energy_figure.tight_layout()
+        self.energy_canvas.draw()
 
     def _show_aero_sweep_results(self, data):
         track = data["track"]

@@ -19,19 +19,29 @@ def load_aero_map(filepath: str) -> dict:
             "cw_a_r": data[order, 2]}
 
 
-def interp_aero_map(aoa_deg, aero_map: dict) -> tuple:
-    """Interpolates cz_a_r and cw_a_r at the given AoA (scalar or ndarray, in degrees). AoA values
-    outside the map's range are clipped to the map's min/max (no extrapolation of CFD data)."""
+def lookup_aero_map(aoa_deg, aero_map: dict, tol: float = 1e-6) -> tuple:
+    """Looks up cz_a_r and cw_a_r at the given AoA (scalar or ndarray, in degrees). No interpolation or
+    extrapolation is performed -- the requested AoA must exactly match one of the map's tabulated values
+    (within floating-point tolerance tol). Raises ValueError listing the available AoA values otherwise, so a
+    request for an AoA the wing hasn't actually been evaluated at fails loudly instead of guessing."""
 
-    aoa_min = aero_map["aoa_deg"][0]
-    aoa_max = aero_map["aoa_deg"][-1]
+    aoa_arr = np.atleast_1d(np.asarray(aoa_deg, dtype=float))
+    aoa_table = aero_map["aoa_deg"]
 
-    if np.any(np.less(aoa_deg, aoa_min)) or np.any(np.greater(aoa_deg, aoa_max)):
-        print("WARNING: Requested rear wing AoA is outside the aero map range [%.2f, %.2f] deg and will be"
-              " clipped!" % (aoa_min, aoa_max))
+    diffs = np.abs(aoa_arr[:, np.newaxis] - aoa_table[np.newaxis, :])
+    nearest_idx = np.argmin(diffs, axis=1)
+    matched = diffs[np.arange(aoa_arr.size), nearest_idx] <= tol
 
-    cz_a_r = np.interp(aoa_deg, aero_map["aoa_deg"], aero_map["cz_a_r"])
-    cw_a_r = np.interp(aoa_deg, aero_map["aoa_deg"], aero_map["cw_a_r"])
+    if not np.all(matched):
+        missing = sorted(set(aoa_arr[~matched].tolist()))
+        raise ValueError("Requested rear wing AoA %s not found in the aero map -- interpolation is disabled. "
+                         "Available AoA values: %s" % (missing, aoa_table.tolist()))
+
+    cz_a_r = aero_map["cz_a_r"][nearest_idx]
+    cw_a_r = aero_map["cw_a_r"][nearest_idx]
+
+    if np.ndim(aoa_deg) == 0:
+        return cz_a_r.item(), cw_a_r.item()
 
     return cz_a_r, cw_a_r
 
