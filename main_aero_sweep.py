@@ -7,20 +7,23 @@ import main_laptimesim
 
 """
 .. description::
-Corner-by-corner rear wing AoA sweep: for a given track/vehicle, sweeps a range of rear wing AoA values, finds the
-best AoA per track segment (straight/corner) from the resulting lap-time/aero data, assembles those per-segment
-choices into one active-aero schedule, and simulates the full lap with that schedule applied. Also reports the
-best single whole-lap-constant AoA and the vehicle's default fixed AoA for comparison.
+Corner-by-corner rear wing AoA sweep: for a given track/vehicle, builds an active-aero schedule via
+coordinate descent (laptimesim.src.segments.refine_schedule_coordinate_descent) -- every candidate change is
+verified by re-simulating the real, complete lap, so the result can never end up slower than where it started.
+Also reports the best single whole-lap-constant AoA and a simple binary (two-position, DRS-style) active-aero
+mode -- lowest tested AoA on straights, highest in corners -- for comparison, and starts the refinement from
+whichever of those two is already faster.
 """
 
 
 def run_aero_sweep(track_opts: dict, solver_opts: dict, driver_opts: dict, debug_opts: dict, aoa_range,
-                   repo_path: str = None) -> dict:
+                   repo_path: str = None, n_passes: int = 2) -> dict:
     """
     Pure computation part of the AoA sweep (no printing/plotting/file export, so it can be reused by both the CLI
     entry point below and e.g. a GUI). Returns a dict with everything needed to report/plot the results:
-    track, car, driver, lap, segments, results (phase 1 sweep table), best_per_segment (phase 2 schedule table),
-    aoa_default, t_lap_default, best_const_aoa, t_lap_best_const, t_lap_schedule.
+    track, car, driver, lap, segments, trial_log (coordinate-descent trial-by-trial log), best_per_segment
+    (final per-segment schedule table), aoa_binary_min, aoa_binary_max, t_lap_binary, best_const_aoa,
+    t_lap_best_const, t_lap_schedule.
     """
 
     if repo_path is None:
@@ -33,51 +36,59 @@ def run_aero_sweep(track_opts: dict, solver_opts: dict, driver_opts: dict, debug
                                                                 debug_opts=debug_opts,
                                                                 repo_path=repo_path)
 
-    aoa_default = car.pars_general["rearwing_aoa_deg_default"]
-
-    # baseline: default fixed AoA
-    track.set_aoa_uniform(aoa_default)
-    lap.simulate_lap()
-    t_lap_default = lap.t_cl[-1]
-    lap.reset_lap()
-
-    # phase 1: per-segment AoA sweep
     segments = laptimesim.src.segments.identify_segments(track)
     segments = laptimesim.src.segments.label_segments(segments)
 
-    results = laptimesim.src.segments.sweep_segment_aoa(track=track,
-                                                        car=car,
-                                                        driver=driver,
-                                                        lap=lap,
-                                                        segments=segments,
-                                                        aoa_range=aoa_range)
+    # comparison point 1: simple binary (two-position) active-aero mode -- lowest tested AoA on straights,
+    # highest in corners, mirroring a real DRS flap or the 2026 regs' Straight Mode/Corner Mode
+    binary_schedule = laptimesim.src.segments.build_binary_schedule(segments, car.pars_general["rearwing_aero_map"])
+    aoa_binary_min = min(binary_schedule.values())
+    aoa_binary_max = max(binary_schedule.values())
 
-    # best single whole-lap-constant AoA (sum of all segment times per AoA == whole lap time)
+    track.set_aoa_schedule(segments, binary_schedule)
+    lap.simulate_lap()
+    t_lap_binary = lap.t_cl[-1]
+    lap.reset_lap()
+
+    # comparison point 2: best single whole-lap-constant AoA (each honestly simulated as one full, uniform lap)
     t_lap_per_aoa = {}
 
-    for row in results:
-        t_lap_per_aoa[row["aoa_deg"]] = t_lap_per_aoa.get(row["aoa_deg"], 0.0) + row["t_seg"]
+    for aoa in aoa_range:
+        track.set_aoa_uniform(aoa)
+        lap.simulate_lap()
+        t_lap_per_aoa[float(aoa)] = lap.t_cl[-1]
+        lap.reset_lap()
 
     best_const_aoa = min(t_lap_per_aoa, key=t_lap_per_aoa.get)
     t_lap_best_const = t_lap_per_aoa[best_const_aoa]
 
-    # phase 2: build and simulate the corner-by-corner schedule
-    best_per_segment = laptimesim.src.segments.pick_best_aoa_per_segment(results)
-    aoa_by_segment = {row["segment_id"]: row["aoa_deg"] for row in best_per_segment}
+    # start the coordinate-descent refinement from whichever comparison point is already faster, so the
+    # final schedule is guaranteed (by construction) to be at least as fast as both
+    if t_lap_best_const < t_lap_binary:
+        initial_schedule = {segment["id"]: best_const_aoa for segment in segments}
+    else:
+        initial_schedule = binary_schedule
 
-    track.set_aoa_schedule(segments, aoa_by_segment)
-    lap.simulate_lap()
-    t_lap_schedule = lap.t_cl[-1]
+    schedule, t_lap_schedule, best_per_segment, trial_log = laptimesim.src.segments.\
+        refine_schedule_coordinate_descent(track=track,
+                                          car=car,
+                                          driver=driver,
+                                          lap=lap,
+                                          segments=segments,
+                                          aoa_range=aoa_range,
+                                          initial_schedule=initial_schedule,
+                                          n_passes=n_passes)
 
     return {"track": track,
            "car": car,
            "driver": driver,
            "lap": lap,
            "segments": segments,
-           "results": results,
+           "trial_log": trial_log,
            "best_per_segment": best_per_segment,
-           "aoa_default": aoa_default,
-           "t_lap_default": t_lap_default,
+           "aoa_binary_min": aoa_binary_min,
+           "aoa_binary_max": aoa_binary_max,
+           "t_lap_binary": t_lap_binary,
            "best_const_aoa": best_const_aoa,
            "t_lap_best_const": t_lap_best_const,
            "t_lap_schedule": t_lap_schedule}
@@ -89,13 +100,13 @@ def format_report(data: dict) -> str:
 
     lines = []
     lines.append("-" * 70)
-    lines.append("Baseline (default fixed AoA = %.1f deg): lap time %.3f s" %
-                 (data["aoa_default"], data["t_lap_default"]))
+    lines.append("Baseline (binary mode: %.1f deg straights / %.1f deg corners): lap time %.3f s" %
+                 (data["aoa_binary_min"], data["aoa_binary_max"], data["t_lap_binary"]))
     lines.append("Best single whole-lap-constant AoA: %.1f deg -> lap time %.3f s" %
                  (data["best_const_aoa"], data["t_lap_best_const"]))
     lines.append("-" * 70)
     lines.append("Active-aero schedule: lap time %.3f s" % data["t_lap_schedule"])
-    lines.append("  vs. default fixed AoA: %+.3f s" % (data["t_lap_schedule"] - data["t_lap_default"]))
+    lines.append("  vs. binary mode: %+.3f s" % (data["t_lap_schedule"] - data["t_lap_binary"]))
     lines.append("  vs. best constant AoA: %+.3f s" % (data["t_lap_schedule"] - data["t_lap_best_const"]))
     lines.append("-" * 70)
     lines.append("%-22s %10s %10s %8s %8s %10s %8s %8s" %
@@ -110,16 +121,16 @@ def format_report(data: dict) -> str:
 
 
 def export_csv(data: dict, output_path: str, trackname: str) -> None:
-    """Writes the phase-1 sweep table and the final per-segment schedule table to CSV in output_path."""
+    """Writes the coordinate-descent trial log and the final per-segment schedule table to CSV in output_path."""
 
     os.makedirs(output_path, exist_ok=True)
 
     sweep_csv_path = os.path.join(output_path, "aero_sweep_" + trackname.lower() + ".csv")
 
     with open(sweep_csv_path, "w", newline="") as fh:
-        writer = csv.DictWriter(fh, fieldnames=list(data["results"][0].keys()))
+        writer = csv.DictWriter(fh, fieldnames=list(data["trial_log"][0].keys()))
         writer.writeheader()
-        writer.writerows(data["results"])
+        writer.writerows(data["trial_log"])
 
     schedule_csv_path = os.path.join(output_path, "aero_schedule_" + trackname.lower() + ".csv")
 
@@ -130,27 +141,30 @@ def export_csv(data: dict, output_path: str, trackname: str) -> None:
 
 
 def plot_results(data: dict) -> None:
-    """Pops up the three matplotlib figures for CLI use (segment time vs. AoA, AoA schedule + speed trace, aero
-    balance vs. distance). Not used by the GUI, which embeds its own figure instead."""
+    """Pops up the three matplotlib figures for CLI use (whole-lap time vs. AoA per segment's final refinement
+    pass, AoA schedule + speed trace, aero balance vs. distance). Not used by the GUI, which embeds its own
+    figure instead."""
 
     track = data["track"]
     car = data["car"]
     lap = data["lap"]
     segments = data["segments"]
-    results = data["results"]
+    trial_log = data["trial_log"]
 
-    # segment time vs. AoA, one line per segment
+    # whole-lap time vs. AoA for each segment's *final* refinement pass, one line per segment -- earlier passes
+    # are excluded since they were measured before other segments had reached their final values
     fig = plt.figure()
     ax = fig.add_subplot(111)
+    final_pass = max(row["pass"] for row in trial_log)
 
     for segment in segments:
-        rows = [row for row in results if row["segment_id"] == segment["id"]]
+        rows = [row for row in trial_log if row["segment_id"] == segment["id"] and row["pass"] == final_pass]
         rows.sort(key=lambda row: row["aoa_deg"])
-        ax.plot([row["aoa_deg"] for row in rows], [row["t_seg"] for row in rows], label=segment["name"])
+        ax.plot([row["aoa_deg"] for row in rows], [row["t_lap"] for row in rows], label=segment["name"])
 
-    ax.set_title("Segment time vs. rear wing AoA")
+    ax.set_title("Whole-lap time vs. this segment's rear wing AoA (other segments fixed)")
     ax.set_xlabel("AoA in deg")
-    ax.set_ylabel("segment time in s")
+    ax.set_ylabel("whole-lap time in s")
     ax.legend(fontsize="small", ncol=2)
     plt.grid()
     plt.show()

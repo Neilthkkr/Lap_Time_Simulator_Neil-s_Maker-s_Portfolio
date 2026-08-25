@@ -277,7 +277,7 @@ in:
 - **`Track.set_aoa_schedule(segments, aoa_by_segment)`** — a different, fixed angle for each *segment* of
   the track (see 4.4), producing a genuine corner-by-corner active-aero schedule.
 
-### 4.4 Finding the best angle automatically: segmentation and sweeping
+### 4.4 Finding the best angle automatically: segmentation and coordinate descent
 
 To find the *best* wing angle for each part of the track without a human manually drawing corner
 boundaries, the simulator reuses data it already has: the curvature array `κ` from Section 2.2.
@@ -290,26 +290,45 @@ The result is a short, ordered list like *Straight (0–330 m) → Corner (330�
 
 > **In the code:** `laptimesim/src/segments.py` → `identify_segments()`.
 
-**Step 2 — sweep every tested AoA, whole lap at a time.** For each AoA value the wing has real data for,
-set the *entire* track to that one angle (`set_aoa_uniform`), run a full lap simulation, and record — for
-every segment — how long the car spent in that segment's distance range, plus the aero numbers (`cz_a_r`,
-`cw_a_r`, drag, downforce) that produced that result.
+**Step 2 — establish two honest starting points.** Two whole-lap-honest baselines are simulated for
+comparison: a **binary (two-position) schedule** — the wing's lowest tested AoA on every straight, highest
+in every corner, mirroring a real DRS flap or the 2026 regulations' Straight Mode/Corner Mode — and the
+**best single constant AoA** for the entire lap. Both are single, uniform-context simulations, so both
+numbers are trustworthy on their own.
 
-> **In the code:** `segments.sweep_segment_aoa()`.
+> **In the code:** `segments.build_binary_schedule()`; the best-constant-AoA loop lives directly in
+> `run_aero_sweep()`.
 
-**Step 3 — pick the winner per segment.** For each segment independently, find which swept AoA gave the
-*shortest* time in that segment (ties broken toward the angle closest to 0°, as a mild preference for
-lower drag). This produces one row per segment: the winning angle, and the exact aero numbers behind it.
+**Step 3 — refine by coordinate descent, verifying every change on the real lap.** Starting from
+whichever of the two baselines above is already faster, the refinement visits each segment in turn and
+tries every candidate AoA for *that segment only*, holding every other segment fixed at its current
+value — and, critically, measures each trial by re-simulating the **entire, real lap**, never an isolated
+per-segment estimate. A change is kept only if it genuinely lowers the true total lap time; otherwise the
+segment's angle is left as it was. This repeats for a small number of passes (2 by default) so that a
+segment revisited later can react to its neighbours having since changed.
 
-> **In the code:** `segments.pick_best_aoa_per_segment()`.
+An earlier version of this feature instead measured each segment's time *in isolation* — the whole lap
+held at that segment's own candidate angle — and just picked whichever isolated measurement was fastest
+per segment. That turned out to be unsound: a segment's isolated best angle is measured with the *rest of
+the lap* also at that same angle, not with its actual neighbours in the final assembled schedule, and
+because entry speed carries over between segments (and braking for a corner often starts inside the
+preceding straight), segments are not actually independent. Angles that looked like local wins in
+isolation could — and did — add up to a slower real lap once assembled. Verifying every change on the
+real, complete lap (as the coordinate-descent approach does) closes that gap: since a change is only ever
+kept when it measurably helps the real lap, and the process starts from an already-honest baseline, the
+final result is mathematically guaranteed to be at least as fast as both baselines from Step 2 — never
+slower.
 
-**Step 4 — assemble and re-simulate.** Apply all those winning per-segment angles as one schedule
-(`set_aoa_schedule`) and simulate the full lap *one more time* with the real, varying schedule in place.
-This final number is the actual achievable lap time with an active wing — not just a sum of independently
-optimal segment times (because a car's speed at the start of a segment depends on how the *previous*
-segment was driven, the pieces don't simply add up without this final full re-simulation).
+> **In the code:** `segments.refine_schedule_coordinate_descent()`.
 
-> **In the code:** `main_aero_sweep.py` → `run_aero_sweep()` orchestrates all four steps end-to-end.
+**Cost of that guarantee.** Because every trial requires a full lap re-simulation rather than reading it
+off a small pre-computed table, this step runs roughly `segments × tested angles × passes` full-lap
+simulations — for a typical circuit and a 5-angle map with 2 passes, on the order of a few hundred
+simulations rather than a handful. Each lap solves in well under a second, so a full sweep takes on the
+order of minutes rather than seconds — a deliberate trade of speed for a correctness guarantee that could
+not otherwise be made.
+
+> **In the code:** `main_aero_sweep.py` → `run_aero_sweep()` orchestrates all of the steps above.
 
 ### 4.5 Reading the trade-off: aero balance and L/D
 
@@ -329,7 +348,7 @@ may feel light). **L/D** (lift-over-drag, using "lift" loosely to mean downforce
 efficiency score — how much downforce you're getting per unit of drag cost; a higher number means a more
 aerodynamically efficient setting.
 
-> **In the code:** `segments.sweep_segment_aoa()` computes both per segment, per swept AoA.
+> **In the code:** `segments._segment_aero_row()` computes both, for the final AoA chosen per segment.
 
 ---
 

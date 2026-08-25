@@ -9,6 +9,7 @@ Run with:
     python3 gui_laptimesim.py
 """
 
+import math
 import os
 import queue
 import subprocess
@@ -32,6 +33,7 @@ import main_aero_sweep
 
 REPO_PATH = os.path.dirname(os.path.abspath(__file__))
 TRACKS_PATH = os.path.join(REPO_PATH, "laptimesim", "input", "tracks", "racelines")
+TRACK_PARS_PATH = os.path.join(REPO_PATH, "laptimesim", "input", "tracks", "track_pars.ini")
 VEHICLES_PATH = os.path.join(REPO_PATH, "laptimesim", "input", "vehicles")
 
 
@@ -44,6 +46,24 @@ def list_tracks() -> list:
                 name = name[:-4]
             names.add(name)
     return sorted(names)
+
+
+def load_track_pars() -> dict:
+    """Reads track_pars.ini and returns {trackname: {..., drs1_act, drs1_deact, drs2_act, drs2_deact, ...}}."""
+
+    parser = configparser.ConfigParser()
+    parser.read(TRACK_PARS_PATH)
+    return json.loads(parser.get("TRACK_PARS", "track_pars"))
+
+
+def track_has_drs_zone(track_pars_entry: dict, zone: int) -> bool:
+    """A DRS zone only actually exists for a track if both its activation and deactivation distances are
+    set to something other than the 0.0/0.0 placeholder used for tracks with no DRS (see track_pars.ini's
+    own comment: 'set 0.0 if there is no DRS, e.g. in FE')."""
+
+    act = track_pars_entry.get("drs%d_act" % zone, 0.0)
+    deact = track_pars_entry.get("drs%d_deact" % zone, 0.0)
+    return not (math.isclose(act, 0.0) and math.isclose(deact, 0.0))
 
 
 def list_vehicles() -> list:
@@ -85,8 +105,10 @@ class LapTimeSimGUI(tk.Tk):
 
         self.result_queue = queue.Queue()
         self.aoa_table_values = None
+        self.track_pars = load_track_pars()
         self._build_widgets()
         self._refresh_aoa_values()
+        self._on_track_change()
         self.after(100, self._poll_queue)
 
     # ------------------------------------------------------------------ UI
@@ -109,6 +131,7 @@ class LapTimeSimGUI(tk.Tk):
         if tracks:
             self.track_combo.current(tracks.index("Shanghai") if "Shanghai" in tracks else 0)
         self.track_combo.grid(row=1, column=0, columnspan=2, sticky="we", pady=(0, 10))
+        self.track_combo.bind("<<ComboboxSelected>>", self._on_track_change)
 
         ttk.Label(controls, text="Vehicle", font=("", 11, "bold")).grid(row=2, column=0, sticky="w", pady=(0, 2))
         self.vehicle_var = tk.StringVar()
@@ -136,12 +159,12 @@ class LapTimeSimGUI(tk.Tk):
             row=7, column=0, columnspan=2, sticky="w")
 
         self.use_drs1_var = tk.BooleanVar(value=True)
-        ttk.Checkbutton(controls, text="Use DRS zone 1", variable=self.use_drs1_var).grid(
-            row=8, column=0, columnspan=2, sticky="w")
+        self.use_drs1_check = ttk.Checkbutton(controls, text="Use DRS zone 1", variable=self.use_drs1_var)
+        self.use_drs1_check.grid(row=8, column=0, columnspan=2, sticky="w")
 
         self.use_drs2_var = tk.BooleanVar(value=True)
-        ttk.Checkbutton(controls, text="Use DRS zone 2", variable=self.use_drs2_var).grid(
-            row=9, column=0, columnspan=2, sticky="w")
+        self.use_drs2_check = ttk.Checkbutton(controls, text="Use DRS zone 2", variable=self.use_drs2_var)
+        self.use_drs2_check.grid(row=9, column=0, columnspan=2, sticky="w")
 
         ttk.Label(controls, text="Weather grip factor mu (0.4-1.0)").grid(row=10, column=0, columnspan=2, sticky="w",
                                                                            pady=(6, 0))
@@ -280,6 +303,23 @@ class LapTimeSimGUI(tk.Tk):
         except Exception as exc:  # noqa: BLE001 - surface any error to the GUI
             self.aoa_table_values = None
             self.aoa_values_var.set("(failed to load: %s)" % exc)
+
+    def _on_track_change(self, _event=None):
+        """Greys out the "Use DRS zone 1/2" checkboxes when the selected track has no DRS zone defined in
+        track_pars.ini (drs*_act/drs*_deact both 0.0), since ticking them would do nothing but print a
+        console warning -- see track.py's __get_zone_bounds()."""
+
+        track_pars_entry = self.track_pars.get(self.track_var.get(), {})
+
+        for zone, var, check in ((1, self.use_drs1_var, self.use_drs1_check),
+                                 (2, self.use_drs2_var, self.use_drs2_check)):
+            if track_has_drs_zone(track_pars_entry, zone):
+                if check.instate(["disabled"]):
+                    var.set(True)  # re-entering a DRS-capable track restores the default-on state
+                check.state(["!disabled"])
+            else:
+                var.set(False)
+                check.state(["disabled"])
 
     # --------------------------------------------------------------- run
     def _build_opts(self):
@@ -558,7 +598,7 @@ class LapTimeSimGUI(tk.Tk):
         track = data["track"]
         lap = data["lap"]
         segments = data["segments"]
-        results = data["results"]
+        trial_log = data["trial_log"]
 
         report = main_aero_sweep.format_report(data)
 
@@ -575,9 +615,9 @@ class LapTimeSimGUI(tk.Tk):
         ax_aoa.plot(dists, track.rearwing_aoa, color="tab:orange")
         ax_aoa.set_xlabel("distance in m")
         ax_aoa.set_ylabel("AoA in deg")
-        ax_aoa.set_title("%s | %s\nschedule %.3f s (default %.3f s, best const. %.3f s)" %
+        ax_aoa.set_title("%s | %s\nschedule %.3f s (binary %.3f s, best const. %.3f s)" %
                          (data["track_opts"]["trackname"], data["solver_opts"]["vehicle"],
-                          data["t_lap_schedule"], data["t_lap_default"], data["t_lap_best_const"]),
+                          data["t_lap_schedule"], data["t_lap_binary"], data["t_lap_best_const"]),
                          fontsize=8)
         ax_aoa.grid(True, alpha=0.3)
 
@@ -603,15 +643,16 @@ class LapTimeSimGUI(tk.Tk):
         self.sweep_figure.colorbar(sc, ax=ax_map, label="AoA in deg", shrink=0.8)
 
         ax_seg = self.sweep_figure.add_subplot(224)
+        final_pass = max(row["pass"] for row in trial_log)
 
         for segment in segments:
-            rows = [row for row in results if row["segment_id"] == segment["id"]]
+            rows = [row for row in trial_log if row["segment_id"] == segment["id"] and row["pass"] == final_pass]
             rows.sort(key=lambda row: row["aoa_deg"])
-            ax_seg.plot([row["aoa_deg"] for row in rows], [row["t_seg"] for row in rows], linewidth=0.8)
+            ax_seg.plot([row["aoa_deg"] for row in rows], [row["t_lap"] for row in rows], linewidth=0.8)
 
         ax_seg.set_xlabel("AoA in deg")
-        ax_seg.set_ylabel("segment time in s")
-        ax_seg.set_title("Segment time vs. AoA (one line per segment)", fontsize=8)
+        ax_seg.set_ylabel("whole-lap time in s")
+        ax_seg.set_title("Whole-lap time vs. this segment's AoA (others fixed)", fontsize=8)
         ax_seg.grid(True, alpha=0.3)
 
         self.sweep_figure.tight_layout()

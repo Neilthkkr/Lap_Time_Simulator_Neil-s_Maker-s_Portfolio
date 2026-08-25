@@ -1,7 +1,25 @@
 # Neil's Wing -- custom-designed rear wing for the 2026-spec car.
+# Reference area A = 0.459 m^2. cz_a_r = -Cl*A (sign flipped to this codebase's positive-for-downforce
+# convention), cw_a_r = Cd*A.
+#
+# Only the 5 CFD-verified AoA points are kept (the earlier regression-predicted .5deg rows were removed).
+#
+# DESIGN ASSUMPTION APPLIED ON TOP OF THE RAW CFD DATA: +15% downforce (Cl), +5% drag (Cd), representing
+# an achievable follow-up modification (e.g. a gurney flap / small flap-angle trim) rather than a full
+# wing redesign -- disproportionately more downforce than drag, which is why this also nudges L/D up
+# slightly at every angle. This is a design assumption, not new CFD data -- re-verify with real CFD/test
+# data before trusting it for anything beyond exploration.
+#
+# Source Cl/Cd/L-D table:
+#   aoa_deg,Cl_raw_cfd,Cd_raw_cfd,Cl_+15%dnfrc,Cd_+5%drag,L/D_new
+#   0.0,-0.700,0.16,-0.805,0.168,4.79
+#   5.0,-1.000,0.20,-1.150,0.210,5.48
+#   10.0,-1.320,0.27,-1.518,0.284,5.35
+#   15.0,-1.600,0.35,-1.840,0.368,5.01
+#   20.0,-1.874,0.43,-2.155,0.452,4.77
 # aoa_deg,cz_a_r,cw_a_r
-0.0,0.720,0.156
-5.0,0.955,0.217
-10.0,1.190,0.278
-15.0,1.425,0.339
-20.0,1.660,0.400
+0.0,0.3695,0.0771
+5.0,0.5279,0.0964
+10.0,0.6968,0.1301
+15.0,0.8446,0.1687
+20.0,0.9892,0.2072

@@ -658,17 +658,32 @@ Drag:       F_x = 0.5 &times; C_D &times; A &times; &rho; &times; v&sup2;</pre><
         segments into a neighbour. Result: an ordered list like <em>Straight (0&ndash;330&nbsp;m)
         &rarr; Corner (330&ndash;450&nbsp;m) &rarr; ...</em> &mdash; nothing invented, just grouped
         curvature data. (<code>segments.identify_segments()</code>)</li>
-      <li><strong>Sweep every tested AoA, whole lap at a time.</strong> For each AoA the wing has real
-        data for, set the entire track to that one angle, run a full lap, and record &mdash; per segment
-        &mdash; the time spent there plus the aero numbers behind it.
-        (<code>segments.sweep_segment_aoa()</code>)</li>
-      <li><strong>Pick the winner per segment.</strong> The AoA giving the shortest time in each segment,
-        ties broken toward 0&deg;. (<code>segments.pick_best_aoa_per_segment()</code>)</li>
-      <li><strong>Assemble and re-simulate.</strong> Apply all winning angles as one schedule and run the
-        full lap once more &mdash; the real, achievable lap time, not just a sum of independently optimal
-        segments (since a car's speed entering a segment depends on how the previous one was driven).
-        (<code>main_aero_sweep.py</code> &rarr; <code>run_aero_sweep()</code>)</li>
+      <li><strong>Establish two honest baselines.</strong> A <strong>binary (two-position)
+        schedule</strong> &mdash; lowest tested AoA on every straight, highest in every corner, mirroring a
+        real DRS flap or 2026's Straight Mode/Corner Mode &mdash; and the <strong>best single constant
+        AoA</strong> for the whole lap. Both are single, honest whole-lap simulations.
+        (<code>segments.build_binary_schedule()</code>)</li>
+      <li><strong>Refine by coordinate descent, verified on the real lap.</strong> Starting from whichever
+        baseline is faster, visit each segment in turn and try every candidate AoA for
+        <em>that segment only</em>, holding all others fixed &mdash; measuring each trial by
+        re-simulating the <strong>entire real lap</strong>, never an isolated estimate. A change is kept
+        only if it genuinely lowers the true total lap time. Repeated for a few passes so later segments
+        can react to earlier changes. (<code>segments.refine_schedule_coordinate_descent()</code>)</li>
     </ol>
+
+    <p>An earlier version of this measured each segment's time in <em>isolation</em> instead &mdash; the
+      whole lap held at that segment's own candidate angle, picking whichever isolated measurement looked
+      fastest. That was unsound: a segment's isolated best angle is measured with the rest of the lap also
+      at that same angle, not its real neighbours in the assembled schedule &mdash; and since entry speed
+      carries over between segments (braking for a corner often starts inside the preceding straight),
+      segments are not actually independent. Angles that looked like local wins in isolation could add up
+      to a <em>slower</em> real lap once assembled. Verifying every change on the real, complete lap
+      closes that gap: because a change is only ever kept when it measurably helps, and the process starts
+      from an already-honest baseline, the final schedule is mathematically guaranteed to be at least as
+      fast as both baselines &mdash; never slower. The cost: roughly
+      <code>segments &times; tested angles &times; passes</code> full-lap simulations instead of a
+      handful &mdash; minutes rather than seconds, a deliberate trade of speed for a correctness guarantee
+      that couldn't otherwise be made.</p>
 
     <h3 class="sub-title">Reading the trade-off: aero balance and L/D</h3>
     <div class="formula"><pre>Aero balance (front %) = c_z_a_f / (c_z_a_f + cz_a_r(AoA))  &times;  100

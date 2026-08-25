@@ -13,6 +13,8 @@ class CarHybrid2026(CarHybrid):
     - MGU-K (electric motor) power: max 350kW
     - Minimum car weight: 768kg
     - Fuel flow: max 70kg/h
+    - MGU-K energy recovery: max 8.5MJ/lap (doubled from the 2021-2025 regs' 4MJ/lap, since the MGU-H that used
+      to share part of the recovery duty is gone and the MGU-K now does all of it)
     """
 
     # ------------------------------------------------------------------------------------------------------------------
@@ -25,6 +27,7 @@ class CarHybrid2026(CarHybrid):
     MGUK_POWER_MAX = 350e3          # [W]
     MIN_WEIGHT = 768.0              # [kg]
     FUEL_FLOW_MAX = 70.0 / 3600.0   # [kg/s] (70 kg/h)
+    E_REC_MAX = 8.5e6               # [J/lap]
 
     # ------------------------------------------------------------------------------------------------------------------
     # CONSTRUCTOR ------------------------------------------------------------------------------------------------------
@@ -36,7 +39,7 @@ class CarHybrid2026(CarHybrid):
         # no MGU-H under 2026 regulations -- braking recuperation is the only recovery path, and it isn't
         # sub-capped separately from the overall energy-store swing since there's no MGU-H path competing for the
         # same budget
-        self.pars_energy = {"e_rec_max": 4e6}  # [J/lap]
+        self.pars_energy = {"e_rec_max": self.E_REC_MAX}
 
         self.__validate_regulations()
 
