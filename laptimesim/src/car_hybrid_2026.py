@@ -15,13 +15,19 @@ class CarHybrid2026(CarHybrid):
     - Fuel flow: max 70kg/h
     - MGU-K energy recovery: max 8.5MJ/lap (doubled from the 2021-2025 regs' 4MJ/lap, since the MGU-H that used
       to share part of the recovery duty is gone and the MGU-K now does all of it)
+
+    Active aero: DRS is removed under 2026 regulations, replaced by X-Mode (Straight Mode, low drag)/Z-Mode
+    (Corner Mode, high downforce). Front and rear wings are modeled as independent: front wing mode is fixed
+    from the track's real, confirmed X-mode zones (Track.frontwing_mode, see get_frontwing_aero() below),
+    while the rear wing runs its own AoA (Track.rearwing_aoa), set uniformly or swept per segment with no
+    effect on the front wing.
     """
 
     # ------------------------------------------------------------------------------------------------------------------
     # SLOTS ------------------------------------------------------------------------------------------------------------
     # ------------------------------------------------------------------------------------------------------------------
 
-    __slots__ = ()
+    __slots__ = "__frontwing_aero"
 
     # 2026 FIA Power Unit regulation ceilings
     MGUK_POWER_MAX = 350e3          # [W]
@@ -40,6 +46,14 @@ class CarHybrid2026(CarHybrid):
         # sub-capped separately from the overall energy-store swing since there's no MGU-H path competing for the
         # same budget
         self.pars_energy = {"e_rec_max": self.E_REC_MAX}
+
+        # front wing X-mode/Z-mode aero, read from the vehicle .ini's "frontwing_aero" dict (representative,
+        # not measured -- see the .ini file's own comment for provenance)
+        frontwing_aero = self.pars_general["frontwing_aero"]
+        self.__frontwing_aero = {
+            "X": (frontwing_aero["xmode"]["cz_a_f"], frontwing_aero["xmode"]["cw_a_f"]),
+            "Z": (frontwing_aero["zmode"]["cz_a_f"], frontwing_aero["zmode"]["cw_a_f"]),
+        }
 
         self.__validate_regulations()
 
@@ -70,6 +84,12 @@ class CarHybrid2026(CarHybrid):
         still be present in the vehicle .ini (structural enforcement, not just a parameter default)."""
 
         return 0.0
+
+    def get_frontwing_aero(self, frontwing_mode: str) -> tuple:
+        """Returns (cz_a_f, cw_a_f) for the given front wing X/Z mode -- see the vehicle .ini's
+        "frontwing_aero" dict for the underlying representative values."""
+
+        return self.__frontwing_aero[frontwing_mode]
 
 
 # ----------------------------------------------------------------------------------------------------------------------

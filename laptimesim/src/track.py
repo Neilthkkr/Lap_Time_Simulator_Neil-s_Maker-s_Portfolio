@@ -29,7 +29,9 @@ class Track(object):
                  "__mu",
                  "__vel_lim",
                  "__drs",
+                 "__xmode_zone",
                  "__rearwing_aoa",
+                 "__frontwing_mode",
                  "__stepsize",
                  "__no_points",
                  "__no_points_cl",
@@ -85,7 +87,21 @@ class Track(object):
         self.drs = np.full(self.no_points, False)  # bool array contains the points where DRS is activated
         self.__set_drs()
 
-        # set rear wing AoA (defaults to 0.0 deg for every point, overwritten via set_aoa_uniform/set_aoa_schedule)
+        # set X-mode zone (2026 Straight Mode) -- fixed, real activation/deactivation distances from
+        # pars_track["xmode_zones"], the same "predetermined zone" mechanism as DRS above rather than a
+        # curvature-based guess
+        self.xmode_zone = np.full(self.no_points, False)
+        self.__set_xmode_zone()
+
+        # front wing X/Z mode is set once, here, directly from the fixed X-mode zones and never touched
+        # again by anything else in this class -- it is entirely independent of the rear wing. The rear
+        # wing (see set_aoa_uniform()/set_aoa_schedule() below) is free to run its own schedule/sweep with
+        # no effect on this array whatsoever (unused unless the vehicle overrides Car.get_frontwing_aero(),
+        # see CarHybrid2026)
+        self.frontwing_mode = np.where(self.xmode_zone, "X", "Z")
+
+        # set rear wing AoA (defaults to 0.0 deg for every point, overwritten via set_aoa_uniform()/
+        # set_aoa_schedule() -- entirely independent of frontwing_mode above)
         self.rearwing_aoa = np.zeros(self.no_points)
 
         # adjust DRS zones to possible yellow flags
@@ -125,9 +141,17 @@ class Track(object):
     def __set_drs(self, x: np.ndarray) -> None: self.__drs = x
     drs = property(__get_drs, __set_drs)
 
+    def __get_xmode_zone(self) -> np.ndarray: return self.__xmode_zone
+    def __set_xmode_zone(self, x: np.ndarray) -> None: self.__xmode_zone = x
+    xmode_zone = property(__get_xmode_zone, __set_xmode_zone)
+
     def __get_rearwing_aoa(self) -> np.ndarray: return self.__rearwing_aoa
     def __set_rearwing_aoa(self, x: np.ndarray) -> None: self.__rearwing_aoa = x
     rearwing_aoa = property(__get_rearwing_aoa, __set_rearwing_aoa)
+
+    def __get_frontwing_mode(self) -> np.ndarray: return self.__frontwing_mode
+    def __set_frontwing_mode(self, x: np.ndarray) -> None: self.__frontwing_mode = x
+    frontwing_mode = property(__get_frontwing_mode, __set_frontwing_mode)
 
     def __get_stepsize(self) -> float: return self.__stepsize
     def __set_stepsize(self, x: float) -> None: self.__stepsize = x
@@ -320,6 +344,13 @@ class Track(object):
             self.zone_inds["drs2_a"] = np.argmin(np.abs(self.pars_track["drs2_act"] - self.dists_cl))
             self.zone_inds["drs2_d"] = np.argmin(np.abs(self.pars_track["drs2_deact"] - self.dists_cl))
 
+        # x-mode zones ---------------------------------------------------------------------------------------------------
+        # resolve every [act_m, deact_m] pair in pars_track["xmode_zones"] to the nearest raceline point indices,
+        # same lookup as the DRS zones above (list may be empty if no confirmed zone data exists yet for this track)
+        self.zone_inds["xmode_zones"] = [
+            (int(np.argmin(np.abs(act_m - self.dists_cl))), int(np.argmin(np.abs(deact_m - self.dists_cl))))
+            for act_m, deact_m in self.pars_track["xmode_zones"]]
+
     def __set_pitspeed_limit(self) -> None:
         if self.pars_track["use_pit"]:
             self.vel_lim[0:self.zone_inds["pit_out"]] = self.pars_track["pitspeed"]
@@ -351,9 +382,25 @@ class Track(object):
                 self.drs[self.zone_inds["drs2_a"]:] = True
                 self.drs[:self.zone_inds["drs2_d"]] = True
 
+    def __set_xmode_zone(self) -> None:
+        """Paints self.xmode_zone True over every [act_idx, deact_idx) index range resolved in
+        zone_inds["xmode_zones"] -- same fixed-zone painting logic as __set_drs(), including the
+        start/finish-line wraparound case, just for an arbitrary number of zones instead of exactly two."""
+
+        for act_idx, deact_idx in self.zone_inds["xmode_zones"]:
+            if act_idx < deact_idx:
+                # common case
+                self.xmode_zone[act_idx:deact_idx] = True
+            else:
+                # zone is split by start/finish line
+                self.xmode_zone[act_idx:] = True
+                self.xmode_zone[:deact_idx] = True
+
     def set_aoa_uniform(self, aoa_deg: float) -> None:
-        """Sets the rear wing AoA to a single constant value for the whole track (used e.g. as the default AoA
-        or during a whole-lap AoA sweep)."""
+        """Sets the rear wing AoA to a single constant value for the whole track (used e.g. as the vehicle's
+        default AoA, or as one trial point of a whole-lap AoA sweep). Only ever touches rearwing_aoa --
+        frontwing_mode is fixed at construction from the track's real X-mode zones and is never affected by
+        the rear wing, here or anywhere else; the two wings are independent."""
 
         self.rearwing_aoa = np.full(self.no_points, aoa_deg)
 
@@ -361,7 +408,9 @@ class Track(object):
         """Sets the rear wing AoA per track segment (piecewise constant), e.g. after a per-segment AoA sweep has
         determined the best AoA for every segment. segments is a list of dicts as returned by
         segments.identify_segments() (each containing "id", "ind_start", "ind_end"), aoa_by_segment maps a
-        segment "id" to the AoA (in degrees) to apply over that segment's index range."""
+        segment "id" to the AoA (in degrees) to apply over that segment's index range. Only ever touches
+        rearwing_aoa -- frontwing_mode is fixed at construction from the track's real X-mode zones and is
+        never affected by the rear wing, here or anywhere else; the two wings are independent."""
 
         for segment in segments:
             self.rearwing_aoa[segment["ind_start"]:segment["ind_end"]] = aoa_by_segment[segment["id"]]

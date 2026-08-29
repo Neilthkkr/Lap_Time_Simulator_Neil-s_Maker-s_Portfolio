@@ -74,11 +74,8 @@ class Car(object):
         self.f_z_calc_stat["trans_lat"][2] = m * self.pars_general["lf"] / l_tot * h_cog / self.pars_general["sr"]
         self.f_z_calc_stat["trans_lat"][3] = m * self.pars_general["lf"] / l_tot * h_cog / self.pars_general["sr"]
 
-        # aero downforce (front only -- rear wing downforce depends on AoA and is calculated per call since it can
-        # vary along the track, see tire_force_pots())
-        self.f_z_calc_stat["aero"] = np.zeros(4)
-        self.f_z_calc_stat["aero"][0] = 0.5 * 0.5 * self.pars_general["c_z_a_f"] * self.pars_general["rho_air"]
-        self.f_z_calc_stat["aero"][1] = 0.5 * 0.5 * self.pars_general["c_z_a_f"] * self.pars_general["rho_air"]
+        # front and rear aero downforce are both calculated per call since they can vary along the track (front by
+        # X/Z mode, rear by AoA) -- see get_frontwing_aero() and tire_force_pots()
 
     # ------------------------------------------------------------------------------------------------------------------
     # GETTERS / SETTERS ------------------------------------------------------------------------------------------------
@@ -116,30 +113,45 @@ class Car(object):
     # METHODS (CALCULATIONS) -------------------------------------------------------------------------------------------
     # ------------------------------------------------------------------------------------------------------------------
 
-    def tire_force_pots(self, vel: float, a_x: float, a_y: float, mu: float, aoa_deg: float) -> tuple:
+    def get_frontwing_aero(self, frontwing_mode: str) -> tuple:
+        """
+        Returns (cz_a_f, cw_a_f_extra) for the given front wing mode. Base implementation ignores
+        frontwing_mode and always returns the fixed pars_general["c_z_a_f"] with no extra drag -- this
+        preserves the exact pre-2026 behavior for cars with no actuated front wing (CarHybrid, CarElectric).
+        CarHybrid2026 overrides this with real X-mode/Z-mode values.
+        """
+
+        return self.pars_general["c_z_a_f"], 0.0
+
+    def tire_force_pots(self, vel: float, a_x: float, a_y: float, mu: float, aoa_deg: float,
+                        frontwing_mode: str = "X") -> tuple:
         """
         The function is used to calculate the transmitted tire forces depending on the current longitudinal and lateral
         accelerations and velocity.
         Velocity input in m/s, accelerations in m/s^2, aoa_deg is the current rear wing AoA in degrees (varies along
-        the track for an active rear wing). Calculates the currently acting tire loads f_z (considering
-        dynamic load transfers) and the force potentials f_t of all four tires. Vehicle coordinate system: x - front,
-        y - left, z - up. The tire model includes the reduction of the force potential with rising tire loads as
-        tire_par2 are negativ.
+        the track for an active rear wing), frontwing_mode is the current front wing X/Z mode (varies along the
+        track for cars with an actuated front wing, ignored otherwise). Calculates the currently acting tire loads
+        f_z (considering dynamic load transfers) and the force potentials f_t of all four tires. Vehicle coordinate
+        system: x - front, y - left, z - up. The tire model includes the reduction of the force potential with
+        rising tire loads as tire_par2 are negativ.
         """
 
-        # rear wing downforce coefficient at the current AoA (front wing is fixed, precomputed in f_z_calc_stat)
+        # rear wing downforce coefficient at the current AoA, front wing downforce coefficient at the current mode
         cz_a_r, _ = aero_map.lookup_aero_map(aoa_deg, self.pars_general["rearwing_aero_map"])
         aero_r = 0.5 * 0.5 * cz_a_r * self.pars_general["rho_air"]
+
+        cz_a_f, _ = self.get_frontwing_aero(frontwing_mode)
+        aero_f = 0.5 * 0.5 * cz_a_f * self.pars_general["rho_air"]
 
         # tire load calculation: static load, longitudinal load transfer, lateral load transfer, aero downforce
         f_z_fl = (self.f_z_calc_stat["stat_load"][0]
                   - a_x * self.f_z_calc_stat["trans_long"][0]
                   - a_y * self.f_z_calc_stat["trans_lat"][0]
-                  + math.pow(vel, 2) * self.f_z_calc_stat["aero"][0])
+                  + math.pow(vel, 2) * aero_f)
         f_z_fr = (self.f_z_calc_stat["stat_load"][1]
                   - a_x * self.f_z_calc_stat["trans_long"][1]
                   + a_y * self.f_z_calc_stat["trans_lat"][1]
-                  + math.pow(vel, 2) * self.f_z_calc_stat["aero"][1])
+                  + math.pow(vel, 2) * aero_f)
         f_z_rl = (self.f_z_calc_stat["stat_load"][2]
                   + a_x * self.f_z_calc_stat["trans_long"][2]
                   - a_y * self.f_z_calc_stat["trans_lat"][2]
@@ -254,13 +266,15 @@ class Car(object):
 
         return self.__circumref_driven_tire(vel=vel) / (2 * math.pi)
 
-    def air_res(self, vel: float, drs: bool, aoa_deg: float) -> float:
-        """Velocity input in m/s, aoa_deg is the current rear wing AoA in degrees. Output is in N."""
+    def air_res(self, vel: float, drs: bool, aoa_deg: float, frontwing_mode: str = "X") -> float:
+        """Velocity input in m/s, aoa_deg is the current rear wing AoA in degrees, frontwing_mode is the current
+        front wing X/Z mode (ignored for cars with no actuated front wing). Output is in N."""
 
         # get relevant data
         rho_air = self.pars_general["rho_air"]
         _, cw_a_r = aero_map.lookup_aero_map(aoa_deg, self.pars_general["rearwing_aero_map"])
-        c_w_a = self.pars_general["c_w_a_body"] + cw_a_r
+        _, cw_a_f_extra = self.get_frontwing_aero(frontwing_mode)
+        c_w_a = self.pars_general["c_w_a_body"] + cw_a_r + cw_a_f_extra
 
         if drs:
             return 0.5 * (1.0 - self.pars_general["drs_factor"]) * c_w_a * rho_air * math.pow(vel, 2)
@@ -288,9 +302,11 @@ class Car(object):
 
         return f_y_f, f_y_r
 
-    def v_max_cornering(self, kappa: float, mu: float, aoa_deg: float, vel_subtr_corner: float = 0.5) -> float:
+    def v_max_cornering(self, kappa: float, mu: float, aoa_deg: float, frontwing_mode: str = "X",
+                        vel_subtr_corner: float = 0.5) -> float:
         """
-        Curvature input in rad/m, aoa_deg is the current rear wing AoA in degrees, vel_subtr_corner in m/s. This
+        Curvature input in rad/m, aoa_deg is the current rear wing AoA in degrees, frontwing_mode is the current
+        front wing X/Z mode (ignored for cars with no actuated front wing), vel_subtr_corner in m/s. This
         method determines the maximum drivable velocity for the pure cornering case, i.e. without the application of
         longitudinal acceleration. However, it is considered that the tires must be able to transmit enough
         longitudinal forces to overcome drag and rolling resistances. The calculation neglects the available force
@@ -324,7 +340,8 @@ class Car(object):
                                                                       a_x=0.0,
                                                                       a_y=a_y,
                                                                       mu=mu,
-                                                                      aoa_deg=aoa_deg)
+                                                                      aoa_deg=aoa_deg,
+                                                                      frontwing_mode=frontwing_mode)
 
             # calculate remaining tire potential at the driven axle(s) for longitudinal force
             """Axis-wise consideration of the lateral force potential makes sense because it is better to assume that
@@ -346,7 +363,8 @@ class Car(object):
                                              force_use_all_wheels=False,
                                              limit_braking_weak_side=None)
 
-                f_x_drag = (self.air_res(vel=vel_range[ind_mid], drs=False, aoa_deg=aoa_deg)
+                f_x_drag = (self.air_res(vel=vel_range[ind_mid], drs=False, aoa_deg=aoa_deg,
+                                         frontwing_mode=frontwing_mode)
                             + self.roll_res(f_z_tot=f_z_fl + f_z_fr + f_z_rl + f_z_rr))
 
                 if f_x_poss < f_x_drag:
@@ -433,9 +451,11 @@ class Car(object):
 
         return f_x_poss_f + f_x_poss_r
 
-    def calc_max_ax(self, vel: float, a_y: float, mu: float, f_y_f: float, f_y_r: float, aoa_deg: float) -> float:
+    def calc_max_ax(self, vel: float, a_y: float, mu: float, f_y_f: float, f_y_r: float, aoa_deg: float,
+                    frontwing_mode: str = "X") -> float:
         """Calculate maximum longitudinal acceleration at which the car stays on the track. vel in m/s, a_y in m/s^2,
-        f_y_f and f_y_r in N, aoa_deg is the current rear wing AoA in degrees. Using binary search technique to
+        f_y_f and f_y_r in N, aoa_deg is the current rear wing AoA in degrees, frontwing_mode is the current front
+        wing X/Z mode (ignored for cars with no actuated front wing). Using binary search technique to
         decrease calculation time."""
 
         # user input
@@ -459,7 +479,8 @@ class Car(object):
                                                         a_x=a_x_range[ind_mid],
                                                         a_y=a_y,
                                                         mu=mu,
-                                                        aoa_deg=aoa_deg)
+                                                        aoa_deg=aoa_deg,
+                                                        frontwing_mode=frontwing_mode)
 
             # check if we are above or below force potential
             if math.fabs(f_y_f) <= f_y_pot_fl + f_y_pot_fr and math.fabs(f_y_r) <= f_y_pot_rl + f_y_pot_rr:

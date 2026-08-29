@@ -10,9 +10,17 @@ import main_laptimesim
 Corner-by-corner rear wing AoA sweep: for a given track/vehicle, builds an active-aero schedule via
 coordinate descent (laptimesim.src.segments.refine_schedule_coordinate_descent) -- every candidate change is
 verified by re-simulating the real, complete lap, so the result can never end up slower than where it started.
-Also reports the best single whole-lap-constant AoA and a simple binary (two-position, DRS-style) active-aero
-mode -- lowest tested AoA on straights, highest in corners -- for comparison, and starts the refinement from
-whichever of those two is already faster.
+Also reports the best single whole-lap-constant AoA for comparison, and starts the refinement from there.
+
+Front wing X/Z mode and rear wing AoA are independent: front wing mode is fixed once, at Track construction,
+directly from the track's real, fixed X-mode zones (track_pars.ini's "xmode_zones"/track.xmode_zone, see
+Track.__init__) and this sweep never reads, seeds from, or writes to it. This sweep only ever touches the
+rear wing (track.rearwing_aoa), regardless of where the front wing's X-mode zones are.
+
+Also reports, purely for comparison, what a naive "Binary" rear wing would give -- one that just copies the
+front wing's real X-mode zones (lowest tested AoA inside a zone, highest outside, see
+segments.build_zone_schedule()). This comparison point is report-only: it is simulated and its lap time is
+shown alongside the sweep's result, but it never seeds or constrains the coordinate descent itself.
 """
 
 
@@ -39,9 +47,11 @@ def run_aero_sweep(track_opts: dict, solver_opts: dict, driver_opts: dict, debug
     segments = laptimesim.src.segments.identify_segments(track)
     segments = laptimesim.src.segments.label_segments(segments)
 
-    # comparison point 1: simple binary (two-position) active-aero mode -- lowest tested AoA on straights,
-    # highest in corners, mirroring a real DRS flap or the 2026 regs' Straight Mode/Corner Mode
-    binary_schedule = laptimesim.src.segments.build_binary_schedule(segments, car.pars_general["rearwing_aero_map"])
+    # report-only comparison point: a naive rear wing that just copies the front wing's real X-mode zones
+    # (see module docstring / segments.build_zone_schedule()) -- simulated and reported, but never fed into
+    # the sweep's own starting point or search below
+    binary_schedule = laptimesim.src.segments.build_zone_schedule(segments, track.xmode_zone,
+                                                                   car.pars_general["rearwing_aero_map"])
     aoa_binary_min = min(binary_schedule.values())
     aoa_binary_max = max(binary_schedule.values())
 
@@ -50,7 +60,10 @@ def run_aero_sweep(track_opts: dict, solver_opts: dict, driver_opts: dict, debug
     t_lap_binary = lap.t_cl[-1]
     lap.reset_lap()
 
-    # comparison point 2: best single whole-lap-constant AoA (each honestly simulated as one full, uniform lap)
+    # comparison point: best single whole-lap-constant rear wing AoA (each honestly simulated as one full,
+    # uniform lap, front wing X/Z mode fixed throughout at its real X-mode-zone value) -- also the coordinate
+    # descent's starting point, so the refined schedule is guaranteed (by construction) to be at least as
+    # fast as it
     t_lap_per_aoa = {}
 
     for aoa in aoa_range:
@@ -62,12 +75,7 @@ def run_aero_sweep(track_opts: dict, solver_opts: dict, driver_opts: dict, debug
     best_const_aoa = min(t_lap_per_aoa, key=t_lap_per_aoa.get)
     t_lap_best_const = t_lap_per_aoa[best_const_aoa]
 
-    # start the coordinate-descent refinement from whichever comparison point is already faster, so the
-    # final schedule is guaranteed (by construction) to be at least as fast as both
-    if t_lap_best_const < t_lap_binary:
-        initial_schedule = {segment["id"]: best_const_aoa for segment in segments}
-    else:
-        initial_schedule = binary_schedule
+    initial_schedule = {segment["id"]: best_const_aoa for segment in segments}
 
     schedule, t_lap_schedule, best_per_segment, trial_log = laptimesim.src.segments.\
         refine_schedule_coordinate_descent(track=track,
@@ -100,21 +108,21 @@ def format_report(data: dict) -> str:
 
     lines = []
     lines.append("-" * 70)
-    lines.append("Baseline (binary mode: %.1f deg straights / %.1f deg corners): lap time %.3f s" %
+    lines.append("Binary (X-mode/Z-mode) rear wing (%.1f deg in zone / %.1f deg outside): lap time %.3f s" %
                  (data["aoa_binary_min"], data["aoa_binary_max"], data["t_lap_binary"]))
     lines.append("Best single whole-lap-constant AoA: %.1f deg -> lap time %.3f s" %
                  (data["best_const_aoa"], data["t_lap_best_const"]))
     lines.append("-" * 70)
-    lines.append("Active-aero schedule: lap time %.3f s" % data["t_lap_schedule"])
-    lines.append("  vs. binary mode: %+.3f s" % (data["t_lap_schedule"] - data["t_lap_binary"]))
+    lines.append("Optimized per-segment AoA schedule: lap time %.3f s" % data["t_lap_schedule"])
+    lines.append("  vs. Binary (X-mode/Z-mode): %+.3f s" % (data["t_lap_schedule"] - data["t_lap_binary"]))
     lines.append("  vs. best constant AoA: %+.3f s" % (data["t_lap_schedule"] - data["t_lap_best_const"]))
     lines.append("-" * 70)
-    lines.append("%-22s %10s %10s %8s %8s %10s %8s %8s" %
-                 ("segment", "dist_start", "dist_end", "best_aoa", "cz_a_r", "cw_a_r", "bal_f_%", "L/D"))
+    lines.append("%-22s %10s %10s %8s %8s %8s %10s %8s %8s" %
+                 ("segment", "dist_start", "dist_end", "best_aoa", "fw_mode", "cz_a_r", "cw_a_r", "bal_f_%", "L/D"))
 
     for row in data["best_per_segment"]:
-        lines.append("%-22s %10.0f %10.0f %8.1f %8.3f %10.3f %8.1f %8.2f" %
-                     (row["name"], row["dist_start"], row["dist_end"], row["aoa_deg"],
+        lines.append("%-22s %10.0f %10.0f %8.1f %8s %8.3f %10.3f %8.1f %8.2f" %
+                     (row["name"], row["dist_start"], row["dist_end"], row["aoa_deg"], row["frontwing_mode"],
                       row["cz_a_r"], row["cw_a_r"], row["aero_balance_front_pct"], row["l_over_d"]))
 
     return "\n".join(lines)
@@ -173,7 +181,7 @@ def plot_results(data: dict) -> None:
     fig, (ax1, ax2) = plt.subplots(nrows=2, ncols=1, sharex=True)
     ax1.plot(track.dists_cl[:-1], track.rearwing_aoa)
     ax1.set_ylabel("AoA in deg")
-    ax1.set_title("Active-aero AoA schedule and resulting speed trace")
+    ax1.set_title("Optimized X/Z Schedule (rear wing AoA) and resulting speed trace")
     ax1.grid()
 
     ax2.plot(track.dists_cl[:-1], lap.vel_cl[:-1] * 3.6)
@@ -183,26 +191,30 @@ def plot_results(data: dict) -> None:
 
     plt.show()
 
-    # track map colored by the scheduled rear wing AoA at each point
+    # track map with X-mode zones highlighted -- reporting is driven solely by frontwing_mode (the actual X/Z
+    # designation), never by the rear wing's AoA value, and only X-mode is drawn (matching the real 2026 track
+    # map graphics, which mark where Straight Mode is active, not a continuous AoA gradient); Z-mode is simply
+    # "everywhere else" and isn't rendered
     fig = plt.figure()
     ax = fig.add_subplot(111)
     x = track.raceline[:, 0]
     y = track.raceline[:, 1]
-    aoa_min = float(np.min(track.rearwing_aoa))
-    aoa_max = float(np.max(track.rearwing_aoa))
-    norm = None if aoa_min == aoa_max else plt.Normalize(vmin=aoa_min, vmax=aoa_max)
-    sc = ax.scatter(x, y, c=track.rearwing_aoa[:len(x)], cmap="coolwarm", norm=norm, s=8)
+    is_x = track.frontwing_mode == "X"
+
+    ax.plot(x, y, color="lightgray", linewidth=2.0, zorder=1)
+    ax.scatter(x[is_x], y[is_x], color="tab:green", s=8, zorder=2, label="X-mode")
     ax.set_aspect("equal", adjustable="datalim")
-    ax.set_title("AoA schedule by track position")
+    ax.set_title("X-mode zones by track position")
     ax.set_xlabel("x in m")
     ax.set_ylabel("y in m")
-    fig.colorbar(sc, ax=ax, label="AoA in deg", shrink=0.8)
+    ax.legend(loc="upper right")
     plt.show()
 
-    # aero balance (front %) vs. distance for the chosen schedule
+    # aero balance (front %) vs. distance for the chosen schedule -- front downforce now varies with
+    # frontwing_mode (X/Z), so it's looked up per point rather than assumed to be the fixed X-mode baseline
     cz_a_r, _ = laptimesim.src.aero_map.lookup_aero_map(track.rearwing_aoa, car.pars_general["rearwing_aero_map"])
-    c_z_a_f = car.pars_general["c_z_a_f"]
-    balance_front_pct = 100.0 * c_z_a_f / (c_z_a_f + cz_a_r)
+    cz_a_f = np.array([car.get_frontwing_aero(mode)[0] for mode in track.frontwing_mode])
+    balance_front_pct = 100.0 * cz_a_f / (cz_a_f + cz_a_r)
 
     fig = plt.figure()
     ax = fig.add_subplot(111)

@@ -40,6 +40,12 @@ def build_lap_objects(track_opts: dict,
 
     parfilepath = os.path.join(repo_path, "laptimesim", "input", "tracks", "track_pars.ini")
 
+    if solver_opts["series"] == "F1_2026":
+        # DRS is removed under 2026 regulations, replaced by X-Mode/Z-Mode active aero (set up below, after the
+        # car is loaded) -- enforce this regardless of what track_opts happens to contain, same regulation-
+        # enforcement pattern as CarHybrid2026.__validate_regulations()
+        track_opts = dict(track_opts, use_drs1=False, use_drs2=False)
+
     if not track_opts["use_pit"]:  # normal case
         trackfilepath = os.path.join(repo_path, "laptimesim", "input", "tracks", "racelines",
                                      track_opts["trackname"] + ".csv")
@@ -101,7 +107,11 @@ def build_lap_objects(track_opts: dict,
     else:
         raise IOError("Unknown racing series!")
 
-    # apply the vehicle's default rear wing AoA to the whole track (overwritten later by an AoA sweep/schedule)
+    # rear wing AoA defaults to the vehicle's constant AoA for the whole track (overwritten later by an AoA
+    # sweep/schedule if one is run) -- independent of front wing mode. For F1_2026 vehicles, front wing X/Z
+    # mode is already set at Track construction time from the circuit's real, FIA-confirmed Straight Mode
+    # zones (track.pars_track["xmode_zones"], resolved into track.xmode_zone, see Track.__init__) and is
+    # never touched here or by the rear wing.
     track.set_aoa_uniform(car.pars_general["rearwing_aoa_deg_default"])
 
     # debug plot

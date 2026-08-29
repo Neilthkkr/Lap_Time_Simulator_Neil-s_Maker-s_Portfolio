@@ -372,7 +372,8 @@ class Lap(object):
                                 a_x=0.0,
                                 a_y=a_y,
                                 mu=self.trackobj.mu[i],
-                                aoa_deg=self.trackobj.rearwing_aoa[i])
+                                aoa_deg=self.trackobj.rearwing_aoa[i],
+                                frontwing_mode=self.trackobj.frontwing_mode[i])
 
             # ----------------------------------------------------------------------------------------------------------
             # CASE 1: some tire potential is left and no velocity limit is set -> accelerate ---------------------------
@@ -396,7 +397,8 @@ class Lap(object):
                                                             mu=self.trackobj.mu[i],
                                                             f_y_f=f_y_f,
                                                             f_y_r=f_y_r,
-                                                            aoa_deg=self.trackobj.rearwing_aoa[i])
+                                                            aoa_deg=self.trackobj.rearwing_aoa[i],
+                                                            frontwing_mode=self.trackobj.frontwing_mode[i])
 
                 # approximate current a_x for tire load calc. either based on previous iteration or based on a_x_max
                 if a_x > 0.0:
@@ -413,7 +415,8 @@ class Lap(object):
                                     a_x=a_x,
                                     a_y=a_y,
                                     mu=self.trackobj.mu[i],
-                                    aoa_deg=self.trackobj.rearwing_aoa[i])
+                                    aoa_deg=self.trackobj.rearwing_aoa[i],
+                                    frontwing_mode=self.trackobj.frontwing_mode[i])
 
                 # calculate remaining tire potential at front and rear axle for longitudinal force transmission
                 f_x_poss = self.driverobj.carobj.calc_f_x_pot(f_x_pot_fl=f_x_pot_fl,
@@ -444,7 +447,8 @@ class Lap(object):
 
                 # calculate reached longitudinal acceleration
                 a_x = ((f_x_powert - self.driverobj.carobj.air_res(vel=self.vel_cl[i], drs=self.trackobj.drs[i],
-                                                                   aoa_deg=self.trackobj.rearwing_aoa[i])
+                                                                   aoa_deg=self.trackobj.rearwing_aoa[i],
+                                                                   frontwing_mode=self.trackobj.frontwing_mode[i])
                        - self.driverobj.carobj.roll_res(f_z_tot=float(np.sum(self.tire_loads[i]))))
                        / self.driverobj.carobj.pars_general["m"])
 
@@ -461,7 +465,8 @@ class Lap(object):
                            - math.pow(self.vel_cl[i], 2)) / (2 * self.trackobj.stepsize)
 
                     f_x_target = (self.driverobj.carobj.air_res(vel=self.vel_cl[i], drs=False,
-                                                                aoa_deg=self.trackobj.rearwing_aoa[i])
+                                                                aoa_deg=self.trackobj.rearwing_aoa[i],
+                                                                frontwing_mode=self.trackobj.frontwing_mode[i])
                                   + self.driverobj.carobj.roll_res(f_z_tot=float(np.sum(self.tire_loads[i])))
                                   + self.driverobj.carobj.pars_general["m"] * a_x)
 
@@ -519,6 +524,7 @@ class Lap(object):
                                      v_max_cornering(kappa=self.trackobj.kappa[i],
                                                      mu=self.trackobj.mu[i],
                                                      aoa_deg=self.trackobj.rearwing_aoa[i],
+                                                     frontwing_mode=self.trackobj.frontwing_mode[i],
                                                      vel_subtr_corner=self.driverobj.pars_driver["vel_subtr_corner"]),
                                      self.trackobj.vel_lim[i])
 
@@ -559,7 +565,8 @@ class Lap(object):
                                             a_x=a_x,
                                             a_y=a_y,
                                             mu=self.trackobj.mu[i - j - 1],
-                                            aoa_deg=self.trackobj.rearwing_aoa[i - j - 1])
+                                            aoa_deg=self.trackobj.rearwing_aoa[i - j - 1],
+                                            frontwing_mode=self.trackobj.frontwing_mode[i - j - 1])
 
                         # calculate remaining tire potential for deceleration using all wheels
                         # assumption: potential always usable by proper brake force distribution
@@ -577,7 +584,8 @@ class Lap(object):
 
                         # calculate deceleration
                         a_x = (-(f_x_poss + self.driverobj.carobj.air_res(vel=vel_tmp, drs=False,
-                                                                         aoa_deg=self.trackobj.rearwing_aoa[i - j - 1])
+                                                                         aoa_deg=self.trackobj.rearwing_aoa[i - j - 1],
+                                                                         frontwing_mode=self.trackobj.frontwing_mode[i - j - 1])
                                  + self.driverobj.carobj.roll_res(f_z_tot=float(np.sum(tire_loads_tmp))))
                                / self.driverobj.carobj.pars_general["m"])
 
@@ -631,7 +639,8 @@ class Lap(object):
                         drs_tmp = False
 
                     f_x_resi = (self.driverobj.carobj.air_res(vel=self.vel_cl[k], drs=drs_tmp,
-                                                              aoa_deg=self.trackobj.rearwing_aoa[k])
+                                                              aoa_deg=self.trackobj.rearwing_aoa[k],
+                                                              frontwing_mode=self.trackobj.frontwing_mode[k])
                                 + self.driverobj.carobj.roll_res(f_z_tot=float(np.sum(self.tire_loads[k]))))
 
                     # calculate the longitudinal acceleration and force required for the given velocities

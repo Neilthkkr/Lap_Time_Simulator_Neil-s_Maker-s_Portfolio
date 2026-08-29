@@ -234,10 +234,18 @@ maintain speed, which is why top speed on a straight is ultimately a battle betw
 > **In the code:** `Car.air_res()` (drag), and the aero term inside `Car.tire_force_pots()` (downforce, as
 > part of the wheel-load formula from Section 3.1).
 
-### 4.2 Front wing fixed, rear wing variable
+### 4.2 Two actuated surfaces, coordinated together (2026 cars), or one fixed + one actuated (pre-2026)
 
-This simulator models the **front wing as fixed** (one constant coefficient, `c_z_a_f`) and the **rear
-wing as the only actuated surface** — its angle of attack (AoA) can change, and every rear-wing aero
+For pre-2026 vehicles, this simulator models the **front wing as fixed** (one constant coefficient,
+`c_z_a_f`) and the **rear wing as the only actuated surface**. For 2026-spec vehicles (`CarHybrid2026`),
+the front wing is actuated too, but only ever in lockstep with the rear wing as a single coordinated
+**X-Mode (Straight Mode, low drag) / Z-Mode (Corner Mode, high downforce)** switch — matching the real
+FIA 2026 regulation, which has no independent front-wing control. There is no in-between state for the
+front wing: it's either the X-mode pair or the Z-mode pair (`Car.get_frontwing_aero(mode)`), both
+user-supplied representative values (`frontwing_aero` in the vehicle `.ini`) rather than tested CFD sweep
+data, since the front wing isn't this project's focus (see the wing-map caveat below for the rear wing).
+
+The rear wing has finer resolution: its AoA can change to any *tested* angle, and every rear-wing aero
 number is looked up from an **AoA map**: a small table, usually built from CFD (computational fluid
 dynamics) sweep data, listing `cz_a_r` (rear downforce coefficient) and `cw_a_r` (rear drag coefficient)
 at a handful of tested wing angles.
@@ -250,8 +258,19 @@ aoa_deg,cz_a_r,cw_a_r
 ...
 ```
 
-Total drag is then `c_w_a_body + cw_a_r(AoA)`, and total downforce is `c_z_a_f + cz_a_r(AoA)` — the front
-wing's contribution never changes, only the rear's.
+For 2026 cars, the rear wing's AoA also determines the coordinated front wing's mode: sitting at the map's
+lowest tested angle (wing fully retracted) means X-mode; anything above that — including an
+optimizer-chosen intermediate angle — means Z-mode (`Track.frontwing_mode`, derived automatically
+alongside `Track.rearwing_aoa`, see `Track.set_aoa_schedule()`/`set_aoa_uniform()`).
+
+Total drag is then `c_w_a_body + cw_a_f(mode) + cw_a_r(AoA)`, and total downforce is
+`cz_a_f(mode) + cz_a_r(AoA)`, where `cz_a_f(mode)`/`cw_a_f(mode)` are the fixed `c_z_a_f`/0 for pre-2026
+cars (front wing never changes) or the X/Z pair for 2026 cars. **A known simplification**: `c_w_a_body` is
+documented as "body/floor/front wing" drag from the pre-2026 era, when the front wing had no separate
+drag term of its own — now that 2026 cars have an explicit `cw_a_f(mode)`, there's no reliable way to know
+how much of the old `c_w_a_body` number was already implicitly front-wing drag, so it's added on top
+rather than subtracted from, at the cost of a small, acknowledged risk of double-counting front-wing drag
+for 2026 vehicles.
 
 **Important design choice — no interpolation.** Early versions of this simulator linearly interpolated
 between rows of the AoA map to answer for *any* angle, even ones that were never actually tested. That was
@@ -292,9 +311,11 @@ The result is a short, ordered list like *Straight (0–330 m) → Corner (330�
 
 **Step 2 — establish two honest starting points.** Two whole-lap-honest baselines are simulated for
 comparison: a **binary (two-position) schedule** — the wing's lowest tested AoA on every straight, highest
-in every corner, mirroring a real DRS flap or the 2026 regulations' Straight Mode/Corner Mode — and the
-**best single constant AoA** for the entire lap. Both are single, uniform-context simulations, so both
-numbers are trustworthy on their own.
+in every corner — and the **best single constant AoA** for the entire lap. Both are single,
+uniform-context simulations, so both numbers are trustworthy on their own. For 2026 cars, the binary
+schedule *is* the real "Standard X/Z Mode" — the same corner/straight segmentation directly drives the
+regulation's X-Mode/Z-Mode switch for every normal lap run (`main_laptimesim.build_lap_objects()`), not
+just a sweep-tool comparison point.
 
 > **In the code:** `segments.build_binary_schedule()`; the best-constant-AoA loop lives directly in
 > `run_aero_sweep()`.
@@ -335,8 +356,8 @@ not otherwise be made.
 Two derived numbers make the wing's effect easier to interpret at a glance:
 
 ```
-Aero balance (front %) = c_z_a_f / (c_z_a_f + cz_a_r(AoA))  ×  100
-L/D                     = (c_z_a_f + cz_a_r(AoA)) / (c_w_a_body + cw_a_r(AoA))
+Aero balance (front %) = cz_a_f(mode) / (cz_a_f(mode) + cz_a_r(AoA))  ×  100
+L/D                     = (cz_a_f(mode) + cz_a_r(AoA)) / (c_w_a_body + cw_a_f(mode) + cw_a_r(AoA))
 ```
 
 Since the front wing never changes, **aero balance** directly shows how the rear wing's setting shifts the
@@ -616,7 +637,8 @@ the others.
 | ICE power | ~550–735 kW modeled | ~**400 kW** (rough 50/50 ICE-electric split, vs. ~80/20 before) |
 | Minimum weight | not enforced by the class | **768 kg**, enforced |
 | Fuel flow | not enforced by the class | **70 kg/h**, enforced |
-| DRS | present (`drs_factor` reduces drag in DRS zones) | **removed** — replaced by the continuous rear-wing AoA schedule from Section 4.3/4.4, which is a more general version of the same idea (2026 rules officially allow two discrete "Straight Mode"/"Corner Mode" wing states; this simulator supports the same mechanism with arbitrarily many wing states) |
+| DRS | present (`drs_factor` reduces drag in DRS zones) | **removed** — `build_lap_objects()` force-disables it regardless of track config. Replaced by an automatic, coordinated front+rear X-Mode/Z-Mode system: the rear wing gets the full continuous AoA schedule from Section 4.3/4.4 (arbitrarily many states, tuned by the AoA sweep), while the front wing switches between exactly two representative states in lockstep (`Track.frontwing_mode`, `Car.get_frontwing_aero()`) — matching the real regulation's two-state, front+rear-coordinated Straight Mode/Corner Mode |
+| Front wing | fixed, one coefficient (`c_z_a_f`) | actuated in lockstep with the rear wing (X-mode/Z-mode), using representative (not CFD-measured) coefficients — see Section 4.2 |
 
 `CarHybrid2026` is a Python subclass of `CarHybrid` — it inherits essentially all of the underlying
 physics (Section 6's power curve fitting, torque-splitting logic, and Section 7's energy bookkeeping are

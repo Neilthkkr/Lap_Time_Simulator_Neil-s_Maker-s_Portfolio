@@ -9,7 +9,6 @@ Run with:
     python3 gui_laptimesim.py
 """
 
-import math
 import os
 import queue
 import subprocess
@@ -35,6 +34,7 @@ REPO_PATH = os.path.dirname(os.path.abspath(__file__))
 TRACKS_PATH = os.path.join(REPO_PATH, "laptimesim", "input", "tracks", "racelines")
 TRACK_PARS_PATH = os.path.join(REPO_PATH, "laptimesim", "input", "tracks", "track_pars.ini")
 VEHICLES_PATH = os.path.join(REPO_PATH, "laptimesim", "input", "vehicles")
+VERIFIED_MARK = " ✓"  # appended to the display name of tracks with real, confirmed X-mode zone data
 
 
 def list_tracks() -> list:
@@ -48,26 +48,41 @@ def list_tracks() -> list:
     return sorted(names)
 
 
-def load_track_pars() -> dict:
-    """Reads track_pars.ini and returns {trackname: {..., drs1_act, drs1_deact, drs2_act, drs2_deact, ...}}."""
+def load_verified_tracks() -> set:
+    """Returns the set of track names that have real, FIA-confirmed X-mode zone data in track_pars.ini's
+    "xmode_zones" (non-empty list) -- read directly from the ini so this stays accurate automatically as more
+    tracks get real data, with nothing to keep in sync by hand."""
 
     parser = configparser.ConfigParser()
-    parser.read(TRACK_PARS_PATH)
-    return json.loads(parser.get("TRACK_PARS", "track_pars"))
+
+    if not parser.read(TRACK_PARS_PATH):
+        return set()
+
+    pars_track_all = json.loads(parser.get("TRACK_PARS", "track_pars"))
+
+    return {name for name, pars in pars_track_all.items() if pars.get("xmode_zones")}
 
 
-def track_has_drs_zone(track_pars_entry: dict, zone: int) -> bool:
-    """A DRS zone only actually exists for a track if both its activation and deactivation distances are
-    set to something other than the 0.0/0.0 placeholder used for tracks with no DRS (see track_pars.ini's
-    own comment: 'set 0.0 if there is no DRS, e.g. in FE')."""
+def trackname_from_display(display: str) -> str:
+    """Strips the verified-track marker (see VERIFIED_MARK) off a combobox display string to recover the real
+    track name usable as track_opts["trackname"]."""
 
-    act = track_pars_entry.get("drs%d_act" % zone, 0.0)
-    deact = track_pars_entry.get("drs%d_deact" % zone, 0.0)
-    return not (math.isclose(act, 0.0) and math.isclose(deact, 0.0))
+    if display.endswith(VERIFIED_MARK):
+        return display[:-len(VERIFIED_MARK)]
+
+    return display
 
 
 def list_vehicles() -> list:
     return sorted(f for f in os.listdir(VEHICLES_PATH) if f.endswith(".ini"))
+
+
+def is_2026_vehicle(vehicle_filename: str) -> bool:
+    """Only 2026-spec vehicles are selectable in this build -- DRS is removed and replaced by the automatic,
+    coordinated front+rear X-Mode/Z-Mode active aero system (see main_laptimesim.build_lap_objects and
+    Track.frontwing_mode), which only CarHybrid2026 implements."""
+
+    return vehicle_filename.upper().startswith("F1_2026")
 
 
 def series_from_vehicle(vehicle_filename: str) -> str:
@@ -105,10 +120,9 @@ class LapTimeSimGUI(tk.Tk):
 
         self.result_queue = queue.Queue()
         self.aoa_table_values = None
-        self.track_pars = load_track_pars()
+        self._plot_registry = {}
         self._build_widgets()
         self._refresh_aoa_values()
-        self._on_track_change()
         self.after(100, self._poll_queue)
 
     # ------------------------------------------------------------------ UI
@@ -123,27 +137,39 @@ class LapTimeSimGUI(tk.Tk):
         results.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
 
         # --- Track / vehicle selection ---
-        ttk.Label(controls, text="Track", font=("", 11, "bold")).grid(row=0, column=0, sticky="w", pady=(0, 2))
+        ttk.Label(controls, text="Track (✓ = confirmed X-mode zone data)", font=("", 11, "bold")).grid(
+            row=0, column=0, sticky="w", pady=(0, 2))
         self.track_var = tk.StringVar()
         tracks = list_tracks()
-        self.track_combo = ttk.Combobox(controls, textvariable=self.track_var, values=tracks,
+        verified_tracks = load_verified_tracks()
+        track_display = [name + VERIFIED_MARK if name in verified_tracks else name for name in tracks]
+        self.track_combo = ttk.Combobox(controls, textvariable=self.track_var, values=track_display,
                                          state="readonly", width=28)
         if tracks:
             self.track_combo.current(tracks.index("Shanghai") if "Shanghai" in tracks else 0)
         self.track_combo.grid(row=1, column=0, columnspan=2, sticky="we", pady=(0, 10))
-        self.track_combo.bind("<<ComboboxSelected>>", self._on_track_change)
 
         ttk.Label(controls, text="Vehicle", font=("", 11, "bold")).grid(row=2, column=0, sticky="w", pady=(0, 2))
         self.vehicle_var = tk.StringVar()
         vehicles = list_vehicles()
+        vehicles_2026 = [v for v in vehicles if is_2026_vehicle(v)]
         self.vehicle_combo = ttk.Combobox(controls, textvariable=self.vehicle_var, values=vehicles,
                                            state="readonly", width=28)
-        if vehicles:
-            self.vehicle_combo.current(0)
+        default_vehicle = vehicles_2026[0] if vehicles_2026 else (vehicles[0] if vehicles else "")
+
+        if default_vehicle:
+            self.vehicle_combo.current(vehicles.index(default_vehicle))
+
+        self._last_valid_vehicle = default_vehicle
         self.vehicle_combo.grid(row=3, column=0, columnspan=2, sticky="we", pady=(0, 10))
         self.vehicle_combo.bind("<<ComboboxSelected>>", self._on_vehicle_change)
 
-        self.series_var = tk.StringVar(value=series_from_vehicle(vehicles[0]) if vehicles else "F1")
+        if len(vehicles_2026) < len(vehicles):
+            ttk.Label(controls, text="(only 2026-spec vehicles are selectable -- DRS removed, X/Z active aero)",
+                     wraplength=220, foreground="#888", font=("", 8)).grid(
+                row=3, column=0, columnspan=2, sticky="w", pady=(28, 0))
+
+        self.series_var = tk.StringVar(value=series_from_vehicle(default_vehicle) if default_vehicle else "F1_2026")
         ttk.Label(controls, textvariable=tk.StringVar(value="Series (auto-detected):")).grid(
             row=4, column=0, sticky="w")
         ttk.Label(controls, textvariable=self.series_var, font=("", 10, "bold")).grid(
@@ -158,13 +184,11 @@ class LapTimeSimGUI(tk.Tk):
         ttk.Checkbutton(controls, text="Flip track direction", variable=self.flip_track_var).grid(
             row=7, column=0, columnspan=2, sticky="w")
 
-        self.use_drs1_var = tk.BooleanVar(value=True)
-        self.use_drs1_check = ttk.Checkbutton(controls, text="Use DRS zone 1", variable=self.use_drs1_var)
-        self.use_drs1_check.grid(row=8, column=0, columnspan=2, sticky="w")
-
-        self.use_drs2_var = tk.BooleanVar(value=True)
-        self.use_drs2_check = ttk.Checkbutton(controls, text="Use DRS zone 2", variable=self.use_drs2_var)
-        self.use_drs2_check.grid(row=9, column=0, columnspan=2, sticky="w")
+        ttk.Label(controls, text="Active Aero: Standard X/Z Mode", foreground="#555").grid(
+            row=8, column=0, columnspan=2, sticky="w")
+        ttk.Label(controls, text="(automatic per corner/straight, FIA 2026 -- DRS removed)",
+                 wraplength=220, foreground="#888", font=("", 8)).grid(
+            row=9, column=0, columnspan=2, sticky="w")
 
         ttk.Label(controls, text="Weather grip factor mu (0.4-1.0)").grid(row=10, column=0, columnspan=2, sticky="w",
                                                                            pady=(6, 0))
@@ -237,6 +261,7 @@ class LapTimeSimGUI(tk.Tk):
         self.figure = Figure(figsize=(8, 6.5), dpi=100)
         self.canvas = FigureCanvasTkAgg(self.figure, master=lap_tab)
         self.canvas.get_tk_widget().pack(fill=tk.BOTH, expand=True)
+        self.canvas.mpl_connect("button_press_event", self._on_plot_click)
 
         sweep_tab = ttk.Frame(self.results_notebook, padding=(10, 10, 0, 0))
         self.results_notebook.add(sweep_tab, text="AoA Sweep")
@@ -259,6 +284,7 @@ class LapTimeSimGUI(tk.Tk):
         self.sweep_figure = Figure(figsize=(6, 6.5), dpi=100)
         self.sweep_canvas = FigureCanvasTkAgg(self.sweep_figure, master=sweep_plot_frame)
         self.sweep_canvas.get_tk_widget().pack(fill=tk.BOTH, expand=True)
+        self.sweep_canvas.mpl_connect("button_press_event", self._on_plot_click)
 
         energy_tab = ttk.Frame(self.results_notebook, padding=(10, 10, 0, 0))
         self.results_notebook.add(energy_tab, text="Energy Deployment")
@@ -271,6 +297,7 @@ class LapTimeSimGUI(tk.Tk):
         self.energy_figure = Figure(figsize=(8, 6.5), dpi=100)
         self.energy_canvas = FigureCanvasTkAgg(self.energy_figure, master=energy_tab)
         self.energy_canvas.get_tk_widget().pack(fill=tk.BOTH, expand=True)
+        self.energy_canvas.mpl_connect("button_press_event", self._on_plot_click)
 
     def _fmt_var(self, double_var: tk.DoubleVar) -> tk.StringVar:
         s = tk.StringVar()
@@ -283,7 +310,20 @@ class LapTimeSimGUI(tk.Tk):
         return s
 
     def _on_vehicle_change(self, _event=None):
-        self.series_var.set(series_from_vehicle(self.vehicle_var.get()))
+        vehicle = self.vehicle_var.get()
+
+        if not is_2026_vehicle(vehicle):
+            # only 2026-spec vehicles are supported -- DRS is removed and replaced by X/Z active aero, which
+            # only CarHybrid2026 implements. ttk.Combobox can't disable individual dropdown entries, so revert
+            # the selection instead and explain why.
+            self.vehicle_var.set(self._last_valid_vehicle)
+            self.status_var.set(
+                "Only 2026-spec vehicles are supported in this build (DRS removed, replaced by X/Z active "
+                "aero) -- reverted to %s." % self._last_valid_vehicle)
+            return
+
+        self._last_valid_vehicle = vehicle
+        self.series_var.set(series_from_vehicle(vehicle))
         self._refresh_aoa_values()
 
     def _refresh_aoa_values(self):
@@ -304,35 +344,21 @@ class LapTimeSimGUI(tk.Tk):
             self.aoa_table_values = None
             self.aoa_values_var.set("(failed to load: %s)" % exc)
 
-    def _on_track_change(self, _event=None):
-        """Greys out the "Use DRS zone 1/2" checkboxes when the selected track has no DRS zone defined in
-        track_pars.ini (drs*_act/drs*_deact both 0.0), since ticking them would do nothing but print a
-        console warning -- see track.py's __get_zone_bounds()."""
-
-        track_pars_entry = self.track_pars.get(self.track_var.get(), {})
-
-        for zone, var, check in ((1, self.use_drs1_var, self.use_drs1_check),
-                                 (2, self.use_drs2_var, self.use_drs2_check)):
-            if track_has_drs_zone(track_pars_entry, zone):
-                if check.instate(["disabled"]):
-                    var.set(True)  # re-entering a DRS-capable track restores the default-on state
-                check.state(["!disabled"])
-            else:
-                var.set(False)
-                check.state(["disabled"])
-
     # --------------------------------------------------------------- run
     def _build_opts(self):
         """Builds the track/solver/driver option dicts shared by both the normal lap run and the AoA sweep."""
 
         track_opts = {
-            "trackname": self.track_var.get(),
+            "trackname": trackname_from_display(self.track_var.get()),
             "flip_track": self.flip_track_var.get(),
             "mu_weather": self.mu_weather_var.get(),
             "interp_stepsize_des": 5.0,
             "curv_filt_width": 10.0,
-            "use_drs1": self.use_drs1_var.get(),
-            "use_drs2": self.use_drs2_var.get(),
+            # DRS is unused for 2026 vehicles -- main_laptimesim.build_lap_objects forces these off and applies
+            # the Standard X/Z Mode active aero schedule instead. Kept here only because Track still reads the
+            # keys.
+            "use_drs1": False,
+            "use_drs2": False,
             "use_pit": False,
         }
 
@@ -481,6 +507,103 @@ class LapTimeSimGUI(tk.Tk):
         self.after(100, self._poll_queue)
 
     # ----------------------------------------------------------- results
+    # ------------------------------------------------------- shared plot infrastructure
+    def _draw_xmode_zone_markers(self, ax, track, offset_m=15.0):
+        """Draws a dashed red line running alongside the track (offset perpendicular to it, like a real
+        F1 track-map graphic's "Straight Mode Zone" marking) for the full length of every contiguous
+        X-mode zone, labeled once per zone. Degrades gracefully for pre-2026 vehicles (frontwing_mode is
+        uniform there, so no zone -- or one zone covering the whole lap -- is drawn)."""
+
+        modes = track.frontwing_mode
+        x = track.raceline[:, 0]
+        y = track.raceline[:, 1]
+        n = len(x)
+
+        if n < 3:
+            return
+
+        is_x = (modes == "X")
+        change_idx = np.where(is_x[:-1] != is_x[1:])[0] + 1
+        run_bounds = [0] + list(change_idx) + [n]
+
+        for start, end in zip(run_bounds[:-1], run_bounds[1:]):
+            if not is_x[start] or end - start < 2:
+                continue
+
+            idxs = np.arange(start, end)
+            i_prev = np.clip(idxs - 1, 0, n - 1)
+            i_next = np.clip(idxs + 1, 0, n - 1)
+            tangents = np.column_stack([x[i_next] - x[i_prev], y[i_next] - y[i_prev]])
+            norms = np.linalg.norm(tangents, axis=1)
+            norms[norms < 1e-9] = 1.0
+            tangents = tangents / norms[:, None]
+            perp = np.column_stack([-tangents[:, 1], tangents[:, 0]]) * offset_m
+
+            zone_x = x[start:end] + perp[:, 0]
+            zone_y = y[start:end] + perp[:, 1]
+            ax.plot(zone_x, zone_y, color="red", linewidth=1.6, linestyle=(0, (4, 3)), zorder=5)
+
+            mid = len(zone_x) // 2
+            ax.annotate("X-MODE", (zone_x[mid], zone_y[mid]), fontsize=6, color="red",
+                       ha="center", va="center", zorder=6,
+                       bbox=dict(boxstyle="round,pad=0.1", fc="white", ec="none", alpha=0.7))
+
+    def _clear_plot_registry(self, fig):
+        """Drops registry entries belonging to a figure that's about to be cleared and repopulated, so
+        stale (destroyed) Axes never linger as dict keys."""
+
+        for ax in list(self._plot_registry):
+            if ax.figure is fig:
+                del self._plot_registry[ax]
+
+    def _register_plot(self, ax, draw_func, title, *args, **kwargs):
+        """Remembers how to redraw this Axes' content (bigger) in a popup -- see _on_plot_click()."""
+
+        self._plot_registry[ax] = (draw_func, title, args, kwargs)
+
+    def _on_plot_click(self, event):
+        entry = self._plot_registry.get(event.inaxes)
+
+        if entry is not None:
+            draw_func, title, args, kwargs = entry
+            self._open_enlarged_popup(draw_func, title, args, kwargs)
+
+    def _open_enlarged_popup(self, draw_func, title, args, kwargs):
+        popup = tk.Toplevel(self)
+        popup.title(title)
+        popup.geometry("900x700")
+
+        fig = Figure(figsize=(9, 7), dpi=100)
+        ax = fig.add_subplot(111)
+        draw_func(fig, ax, *args, **kwargs)
+        fig.tight_layout()
+
+        canvas = FigureCanvasTkAgg(fig, master=popup)
+        canvas.get_tk_widget().pack(fill=tk.BOTH, expand=True)
+        canvas.draw()
+
+        ttk.Button(popup, text="Close", command=popup.destroy).pack(pady=6)
+
+    # ------------------------------------------------------- lap results tab
+    def _draw_speed_trace(self, fig, ax, track, t_lap, vel_kph):
+        dists = track.dists_cl[:-1]
+        ax.plot(dists, vel_kph, color="tab:blue")
+        ax.set_xlabel("distance in m")
+        ax.set_ylabel("velocity in km/h")
+        ax.set_title("%s | %s (%s) | lap time %.3f s" %
+                     (self.track_var.get(), self.vehicle_var.get(), self.series_var.get(), t_lap))
+        ax.grid(True, alpha=0.3)
+
+    def _draw_track_map_velocity(self, fig, ax, track, vel_kph):
+        x = track.raceline[:, 0]
+        y = track.raceline[:, 1]
+        sc = ax.scatter(x, y, c=vel_kph[:len(x)], cmap="RdYlGn", s=6)
+        ax.set_aspect("equal", adjustable="datalim")
+        ax.set_xlabel("x in m")
+        ax.set_ylabel("y in m")
+        fig.colorbar(sc, ax=ax, label="velocity in km/h", shrink=0.8)
+        self._draw_xmode_zone_markers(ax, track)
+
     def _show_results(self, lap):
         track = lap.trackobj
 
@@ -494,42 +617,80 @@ class LapTimeSimGUI(tk.Tk):
         summary = (
             "Lap time: %.3f s   |   S1: %.3f s   S2: %.3f s   S3: %.3f s\n"
             "Start vel: %.1f km/h   Final vel: %.1f km/h   |   "
-            "Fuel: %.2f kg/lap   Energy: %.2f kJ/lap"
+            "Fuel: %.2f kg/lap   Energy: %.2f kJ/lap\n"
+            "Active aero: Standard X/Z Mode (automatic per corner/straight -- run an AoA Sweep to optimize "
+            "further)"
             % (t_lap, t_s1, t_s2, t_s3, v_start, v_final, lap.fuel_cons_cl[-1], lap.e_cons_cl[-1] / 1000.0)
         )
         self.summary_var.set(summary)
 
         self.figure.clear()
+        self._clear_plot_registry(self.figure)
 
-        dists = track.dists_cl[:-1]
         vel_kph = lap.vel_cl[:-1] * 3.6
 
         ax_vel = self.figure.add_subplot(211)
-        ax_vel.plot(dists, vel_kph, color="tab:blue")
-        ax_vel.set_xlabel("distance in m")
-        ax_vel.set_ylabel("velocity in km/h")
-        ax_vel.set_title("%s | %s (%s) | lap time %.3f s" %
-                          (self.track_var.get(), self.vehicle_var.get(), self.series_var.get(), t_lap))
-        ax_vel.grid(True, alpha=0.3)
+        self._draw_speed_trace(self.figure, ax_vel, track, t_lap, vel_kph)
+        self._register_plot(ax_vel, self._draw_speed_trace, "Speed Trace", track, t_lap, vel_kph)
 
         ax_map = self.figure.add_subplot(212)
-        x = track.raceline[:, 0]
-        y = track.raceline[:, 1]
-        sc = ax_map.scatter(x, y, c=vel_kph[:len(x)], cmap="RdYlGn", s=6)
-        ax_map.set_aspect("equal", adjustable="datalim")
-        ax_map.set_xlabel("x in m")
-        ax_map.set_ylabel("y in m")
-        self.figure.colorbar(sc, ax=ax_map, label="velocity in km/h", shrink=0.8)
+        self._draw_track_map_velocity(self.figure, ax_map, track, vel_kph)
+        self._register_plot(ax_map, self._draw_track_map_velocity, "Track Map (Speed)", track, vel_kph)
 
         self.figure.tight_layout()
         self.canvas.draw()
 
         self._show_energy_results(lap)
 
+    # ------------------------------------------------------- energy deployment tab
+    def _draw_battery_energy(self, fig, ax, track, es_kj):
+        dists = track.dists_cl[:-1]
+        ax.plot(dists, es_kj, color="tab:purple")
+        ax.set_xlabel("distance in m")
+        ax.set_ylabel("battery energy in kJ")
+        ax.set_title("Battery energy state", fontsize=9)
+        ax.grid(True, alpha=0.3)
+
+    def _draw_deployment_recuperation(self, fig, ax, track, net_power_kw):
+        dists = track.dists_cl[:-1]
+        ax.axhline(0.0, color="k", linewidth=0.8)
+        ax.fill_between(dists, net_power_kw, 0.0, where=(net_power_kw < 0.0),
+                        color="tab:red", alpha=0.6, step=None, interpolate=True, label="deploying")
+        ax.fill_between(dists, net_power_kw, 0.0, where=(net_power_kw >= 0.0),
+                        color="tab:green", alpha=0.6, step=None, interpolate=True, label="recuperating")
+        ax.set_xlabel("distance in m")
+        ax.set_ylabel("net battery power in kW")
+        ax.set_title("Deployment (red) / recuperation (green)", fontsize=9)
+        ax.legend(fontsize="small")
+        ax.grid(True, alpha=0.3)
+
+    def _draw_track_map_power(self, fig, ax, track, net_power_kw):
+        # track map colored by net battery power -- red where the battery is being deployed, green/blue
+        # where it is recuperating, so it's visible at a glance which corners/straights draw down vs.
+        # refill the battery
+        x = track.raceline[:, 0]
+        y = track.raceline[:, 1]
+        pow_abs_max = float(np.max(np.abs(net_power_kw))) if net_power_kw.size else 1.0
+        norm = Normalize(vmin=-pow_abs_max, vmax=pow_abs_max) if pow_abs_max > 0.0 else None
+        sc = ax.scatter(x, y, c=net_power_kw[:len(x)], cmap="RdYlGn", norm=norm, s=6)
+        ax.set_aspect("equal", adjustable="datalim")
+        ax.set_xlabel("x in m")
+        ax.set_ylabel("y in m")
+        ax.set_title("Deployment by track position", fontsize=9)
+        fig.colorbar(sc, ax=ax, label="net battery power in kW", shrink=0.8)
+        self._draw_xmode_zone_markers(ax, track)
+
+    def _draw_em_torque(self, fig, ax, track, m_e_motor):
+        dists = track.dists_cl[:-1]
+        ax.plot(dists, m_e_motor, color="tab:orange")
+        ax.set_xlabel("distance in m")
+        ax.set_ylabel("e-motor torque in Nm")
+        ax.set_title("E-motor torque command", fontsize=9)
+        ax.grid(True, alpha=0.3)
+
     def _show_energy_results(self, lap):
         track = lap.trackobj
 
-        dists = track.dists_cl[:-1]
         es_kj = lap.es_cl[:-1] / 1000.0
 
         # net power into/out of the battery over each step: positive = net recuperation (charging),
@@ -550,49 +711,73 @@ class LapTimeSimGUI(tk.Tk):
         self.energy_summary_var.set(summary)
 
         self.energy_figure.clear()
+        self._clear_plot_registry(self.energy_figure)
 
         ax_es = self.energy_figure.add_subplot(221)
-        ax_es.plot(dists, es_kj, color="tab:purple")
-        ax_es.set_xlabel("distance in m")
-        ax_es.set_ylabel("battery energy in kJ")
-        ax_es.set_title("Battery energy state", fontsize=9)
-        ax_es.grid(True, alpha=0.3)
+        self._draw_battery_energy(self.energy_figure, ax_es, track, es_kj)
+        self._register_plot(ax_es, self._draw_battery_energy, "Battery Energy State", track, es_kj)
 
         ax_pow = self.energy_figure.add_subplot(222)
-        ax_pow.axhline(0.0, color="k", linewidth=0.8)
-        ax_pow.fill_between(dists, net_power_kw, 0.0, where=(net_power_kw < 0.0),
-                            color="tab:red", alpha=0.6, step=None, interpolate=True, label="deploying")
-        ax_pow.fill_between(dists, net_power_kw, 0.0, where=(net_power_kw >= 0.0),
-                            color="tab:green", alpha=0.6, step=None, interpolate=True, label="recuperating")
-        ax_pow.set_xlabel("distance in m")
-        ax_pow.set_ylabel("net battery power in kW")
-        ax_pow.set_title("Deployment (red) / recuperation (green)", fontsize=9)
-        ax_pow.legend(fontsize="small")
-        ax_pow.grid(True, alpha=0.3)
+        self._draw_deployment_recuperation(self.energy_figure, ax_pow, track, net_power_kw)
+        self._register_plot(ax_pow, self._draw_deployment_recuperation, "Deployment / Recuperation",
+                           track, net_power_kw)
 
-        # track map colored by net battery power -- red where the battery is being deployed, green/blue where
-        # it is recuperating, so it's visible at a glance which corners/straights draw down vs. refill the battery
         ax_map = self.energy_figure.add_subplot(223)
-        x = track.raceline[:, 0]
-        y = track.raceline[:, 1]
-        pow_abs_max = float(np.max(np.abs(net_power_kw))) if net_power_kw.size else 1.0
-        norm = Normalize(vmin=-pow_abs_max, vmax=pow_abs_max) if pow_abs_max > 0.0 else None
-        sc = ax_map.scatter(x, y, c=net_power_kw[:len(x)], cmap="RdYlGn", norm=norm, s=6)
-        ax_map.set_aspect("equal", adjustable="datalim")
-        ax_map.set_xlabel("x in m")
-        ax_map.set_ylabel("y in m")
-        ax_map.set_title("Deployment by track position", fontsize=9)
-        self.energy_figure.colorbar(sc, ax=ax_map, label="net battery power in kW", shrink=0.8)
+        self._draw_track_map_power(self.energy_figure, ax_map, track, net_power_kw)
+        self._register_plot(ax_map, self._draw_track_map_power, "Track Map (Battery Power)",
+                           track, net_power_kw)
 
         ax_torque = self.energy_figure.add_subplot(224)
-        ax_torque.plot(dists, lap.m_e_motor, color="tab:orange")
-        ax_torque.set_xlabel("distance in m")
-        ax_torque.set_ylabel("e-motor torque in Nm")
-        ax_torque.set_title("E-motor torque command", fontsize=9)
-        ax_torque.grid(True, alpha=0.3)
+        self._draw_em_torque(self.energy_figure, ax_torque, track, lap.m_e_motor)
+        self._register_plot(ax_torque, self._draw_em_torque, "E-Motor Torque", track, lap.m_e_motor)
 
         self.energy_figure.tight_layout()
         self.energy_canvas.draw()
+
+    # ------------------------------------------------------- AoA sweep tab
+    def _draw_xz_schedule(self, fig, ax, track, title):
+        dists = track.dists_cl[:-1]
+        ax.plot(dists, track.rearwing_aoa, color="tab:orange")
+        ax.set_xlabel("distance in m")
+        ax.set_ylabel("AoA in deg")
+        ax.set_title(title, fontsize=8)
+        ax.grid(True, alpha=0.3)
+
+    def _draw_sweep_speed_trace(self, fig, ax, track, vel_kph):
+        dists = track.dists_cl[:-1]
+        ax.plot(dists, vel_kph, color="tab:blue")
+        ax.set_xlabel("distance in m")
+        ax.set_ylabel("speed in km/h")
+        ax.set_title("Resulting speed trace", fontsize=8)
+        ax.grid(True, alpha=0.3)
+
+    def _draw_track_map_aoa(self, fig, ax, track):
+        # track map colored by the scheduled rear wing AoA at each point
+        x = track.raceline[:, 0]
+        y = track.raceline[:, 1]
+        aoa_min = float(np.min(track.rearwing_aoa))
+        aoa_max = float(np.max(track.rearwing_aoa))
+        norm = None if aoa_min == aoa_max else Normalize(vmin=aoa_min, vmax=aoa_max)
+        sc = ax.scatter(x, y, c=track.rearwing_aoa[:len(x)], cmap="coolwarm", norm=norm, s=6)
+        ax.set_aspect("equal", adjustable="datalim")
+        ax.set_xlabel("x in m")
+        ax.set_ylabel("y in m")
+        ax.set_title("AoA schedule by track position", fontsize=8)
+        fig.colorbar(sc, ax=ax, label="AoA in deg", shrink=0.8)
+        self._draw_xmode_zone_markers(ax, track)
+
+    def _draw_segment_sensitivity(self, fig, ax, segments, trial_log):
+        final_pass = max(row["pass"] for row in trial_log)
+
+        for segment in segments:
+            rows = [row for row in trial_log if row["segment_id"] == segment["id"] and row["pass"] == final_pass]
+            rows.sort(key=lambda row: row["aoa_deg"])
+            ax.plot([row["aoa_deg"] for row in rows], [row["t_lap"] for row in rows], linewidth=0.8)
+
+        ax.set_xlabel("AoA in deg")
+        ax.set_ylabel("whole-lap time in s")
+        ax.set_title("Whole-lap time vs. this segment's AoA (others fixed)", fontsize=8)
+        ax.grid(True, alpha=0.3)
 
     def _show_aero_sweep_results(self, data):
         track = data["track"]
@@ -608,52 +793,29 @@ class LapTimeSimGUI(tk.Tk):
         self.sweep_report_text.configure(state="disabled")
 
         self.sweep_figure.clear()
+        self._clear_plot_registry(self.sweep_figure)
 
-        dists = track.dists_cl[:-1]
+        vel_kph = lap.vel_cl[:-1] * 3.6
+        aoa_title = ("%s | %s\nOptimized %.3f s (Binary X/Z %.3f s, best const. %.3f s)" %
+                     (data["track_opts"]["trackname"], data["solver_opts"]["vehicle"],
+                      data["t_lap_schedule"], data["t_lap_binary"], data["t_lap_best_const"]))
 
         ax_aoa = self.sweep_figure.add_subplot(221)
-        ax_aoa.plot(dists, track.rearwing_aoa, color="tab:orange")
-        ax_aoa.set_xlabel("distance in m")
-        ax_aoa.set_ylabel("AoA in deg")
-        ax_aoa.set_title("%s | %s\nschedule %.3f s (binary %.3f s, best const. %.3f s)" %
-                         (data["track_opts"]["trackname"], data["solver_opts"]["vehicle"],
-                          data["t_lap_schedule"], data["t_lap_binary"], data["t_lap_best_const"]),
-                         fontsize=8)
-        ax_aoa.grid(True, alpha=0.3)
+        self._draw_xz_schedule(self.sweep_figure, ax_aoa, track, aoa_title)
+        self._register_plot(ax_aoa, self._draw_xz_schedule, "Optimized X/Z Schedule", track, aoa_title)
 
         ax_vel = self.sweep_figure.add_subplot(222)
-        ax_vel.plot(dists, lap.vel_cl[:-1] * 3.6, color="tab:blue")
-        ax_vel.set_xlabel("distance in m")
-        ax_vel.set_ylabel("speed in km/h")
-        ax_vel.set_title("Resulting speed trace", fontsize=8)
-        ax_vel.grid(True, alpha=0.3)
+        self._draw_sweep_speed_trace(self.sweep_figure, ax_vel, track, vel_kph)
+        self._register_plot(ax_vel, self._draw_sweep_speed_trace, "Speed Trace", track, vel_kph)
 
-        # track map colored by the scheduled rear wing AoA at each point
         ax_map = self.sweep_figure.add_subplot(223)
-        x = track.raceline[:, 0]
-        y = track.raceline[:, 1]
-        aoa_min = float(np.min(track.rearwing_aoa))
-        aoa_max = float(np.max(track.rearwing_aoa))
-        norm = None if aoa_min == aoa_max else Normalize(vmin=aoa_min, vmax=aoa_max)
-        sc = ax_map.scatter(x, y, c=track.rearwing_aoa[:len(x)], cmap="coolwarm", norm=norm, s=6)
-        ax_map.set_aspect("equal", adjustable="datalim")
-        ax_map.set_xlabel("x in m")
-        ax_map.set_ylabel("y in m")
-        ax_map.set_title("AoA schedule by track position", fontsize=8)
-        self.sweep_figure.colorbar(sc, ax=ax_map, label="AoA in deg", shrink=0.8)
+        self._draw_track_map_aoa(self.sweep_figure, ax_map, track)
+        self._register_plot(ax_map, self._draw_track_map_aoa, "Track Map (AoA)", track)
 
         ax_seg = self.sweep_figure.add_subplot(224)
-        final_pass = max(row["pass"] for row in trial_log)
-
-        for segment in segments:
-            rows = [row for row in trial_log if row["segment_id"] == segment["id"] and row["pass"] == final_pass]
-            rows.sort(key=lambda row: row["aoa_deg"])
-            ax_seg.plot([row["aoa_deg"] for row in rows], [row["t_lap"] for row in rows], linewidth=0.8)
-
-        ax_seg.set_xlabel("AoA in deg")
-        ax_seg.set_ylabel("whole-lap time in s")
-        ax_seg.set_title("Whole-lap time vs. this segment's AoA (others fixed)", fontsize=8)
-        ax_seg.grid(True, alpha=0.3)
+        self._draw_segment_sensitivity(self.sweep_figure, ax_seg, segments, trial_log)
+        self._register_plot(ax_seg, self._draw_segment_sensitivity, "Segment AoA Sensitivity",
+                           segments, trial_log)
 
         self.sweep_figure.tight_layout()
         self.sweep_canvas.draw()
