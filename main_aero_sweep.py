@@ -30,8 +30,10 @@ def run_aero_sweep(track_opts: dict, solver_opts: dict, driver_opts: dict, debug
     Pure computation part of the AoA sweep (no printing/plotting/file export, so it can be reused by both the CLI
     entry point below and e.g. a GUI). Returns a dict with everything needed to report/plot the results:
     track, car, driver, lap, segments, trial_log (coordinate-descent trial-by-trial log), best_per_segment
-    (final per-segment schedule table), aoa_binary_min, aoa_binary_max, t_lap_binary, best_const_aoa,
-    t_lap_best_const, t_lap_schedule.
+    (final per-segment schedule table), aoa_binary_min, aoa_binary_max, t_lap_binary, vel_cl_binary,
+    t_cl_binary (the Binary X/Z-mode rear wing's per-point speed/time arrays, kept for trace comparisons --
+    e.g. the GUI's Presentation tab -- since the returned track/lap objects otherwise only retain the final
+    optimized-schedule run), best_const_aoa, t_lap_best_const, t_lap_schedule.
     """
 
     if repo_path is None:
@@ -58,6 +60,8 @@ def run_aero_sweep(track_opts: dict, solver_opts: dict, driver_opts: dict, debug
     track.set_aoa_schedule(segments, binary_schedule)
     lap.simulate_lap()
     t_lap_binary = lap.t_cl[-1]
+    vel_cl_binary = lap.vel_cl.copy()
+    t_cl_binary = lap.t_cl.copy()
     lap.reset_lap()
 
     # comparison point: best single whole-lap-constant rear wing AoA (each honestly simulated as one full,
@@ -97,6 +101,8 @@ def run_aero_sweep(track_opts: dict, solver_opts: dict, driver_opts: dict, debug
            "aoa_binary_min": aoa_binary_min,
            "aoa_binary_max": aoa_binary_max,
            "t_lap_binary": t_lap_binary,
+           "vel_cl_binary": vel_cl_binary,
+           "t_cl_binary": t_cl_binary,
            "best_const_aoa": best_const_aoa,
            "t_lap_best_const": t_lap_best_const,
            "t_lap_schedule": t_lap_schedule}

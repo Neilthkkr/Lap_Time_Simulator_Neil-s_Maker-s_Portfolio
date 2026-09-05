@@ -398,6 +398,7 @@
       <li><a href="#s8">The 2026 Power Unit</a></li>
       <li><a href="#s9">Checking the Model Is Right</a></li>
       <li><a href="#s10">Glossary</a></li>
+      <li><a href="#s11">The Presentation Tab</a></li>
     </ol>
   </nav>
 
@@ -1019,10 +1020,98 @@ else:
     </div>
   </section>
 
+  <!-- ============================================================ -->
+  <section class="chapter prose" id="s11">
+    <div class="section-num">Section 11</div>
+    <h2 class="section-title">The Presentation Tab: Watching a Lap (and an Active Wing) Animate</h2>
+
+    <p>Every earlier section describes numbers the solver produces; this section describes a GUI feature
+      built purely to <em>watch</em> those numbers happen &mdash; the <strong>Presentation</strong> tab, a
+      fourth results tab alongside Lap Results, AoA Sweep, and Energy Deployment.</p>
+
+    <h3 class="sub-title">Why playback, not a live solve</h3>
+    <p>Section 5 explained that the Forward-Backward-Plus solver computes an entire lap's speed profile in
+      one pass, working forward and backward across the <em>whole</em> track before any single point's
+      speed is final &mdash; it cannot causally produce &ldquo;the next instant&rdquo; the way a real-time
+      physics engine would, since a point's speed can depend on braking requirements from corners still to
+      come. So &ldquo;real time&rdquo; here means: run the full lap solve first (exactly as every other tab
+      already does), then <strong>animate a play-back</strong> of the finished, precomputed per-point
+      arrays at real lap-time pace &mdash; with play, pause, scrub, and speed (0.25&times;&ndash;4&times;)
+      controls. Once the lap finishes, every trace and marker freezes in place so a viewer can compare the
+      finished picture at leisure, and scrubbing backward still works afterward.</p>
+
+    <div class="code-ref">
+      <span class="label">In the code</span>
+      <code>gui_laptimesim.py</code> &rarr; <code>LapTimeSimGUI._show_presentation_results()</code> builds
+      the static traces once; <code>_pres_tick()</code> (an <code>after()</code>-based loop, the same idiom
+      <code>_poll_queue()</code> already uses) advances a playback clock roughly 30 times a second.
+    </div>
+
+    <h3 class="sub-title">What it shows</h3>
+    <p>A track map with an animated dot showing car position, next to three synchronized traces plotted
+      against distance: speed, longitudinal G, and lateral G (the same <code>a_y&nbsp;=&nbsp;v&sup2;&middot;&kappa;</code>
+      from Section 2, plus <code>a_x&nbsp;=&nbsp;&Delta;v/&Delta;t</code> for longitudinal). Every trace is
+      drawn twice &mdash; the <strong>Active AoA</strong> schedule (the same per-segment
+      coordinate-descent result from Section 4, solid) against the <strong>Standard (X/Z-mode)</strong>
+      wing (the binary schedule from Section 4's Step 2, dashed) &mdash; with the region between them
+      shaded wherever the active schedule is faster, so the active wing's advantage is visible at a glance
+      rather than left to a single scalar lap-time delta.</p>
+
+    <p>Getting both traces required one small addition to <code>main_aero_sweep.run_aero_sweep()</code>: it
+      already simulated the Binary schedule as an honest comparison lap, but previously discarded its
+      per-point speed/time arrays immediately after reading off the scalar lap time
+      (<code>lap.reset_lap()</code>). It now retains copies (<code>vel_cl_binary</code>,
+      <code>t_cl_binary</code>) specifically so a second, independent lap's full trace can be plotted
+      alongside the schedule's own.</p>
+
+    <div class="code-ref">
+      <span class="label">In the code</span>
+      <code>main_aero_sweep.py</code> &rarr; <code>run_aero_sweep()</code>; <code>gui_laptimesim.py</code>
+      &rarr; <code>_show_presentation_results()</code>.
+    </div>
+
+    <h3 class="sub-title">Animating the wing without ever inventing an angle</h3>
+    <p>A side panel shows the rear wing itself, at whatever AoA the active schedule holds at the animated
+      dot's current position, sourced from real 3D-render screenshots (one per <em>tested</em> AoA value
+      &mdash; the same values from the wing's AoA map, Section 4). Section 4's &ldquo;no
+      interpolation&rdquo; rule &mdash; never guessing a wing's behaviour at an angle that was never
+      actually tested &mdash; applies here too: the schedule itself only ever holds one of the tested
+      values (never something in between), so there is never a genuine in-between angle to render.</p>
+
+    <p>What <em>is</em> interpolated is display timing, which is a fundamentally different thing from
+      guessing physics: <code>_update_presentation_frame()</code> uses <code>numpy.interp()</code> to find
+      where the dot/traces should sit at an arbitrary playback timestamp between two already-known,
+      already-solved points &mdash; smooth animation, not a new physical claim. The wing's AoA lookup
+      deliberately does <em>not</em> use this kind of interpolation; instead it's read as a step function
+      (<code>numpy.searchsorted</code>) that jumps exactly when the schedule itself jumps.</p>
+
+    <p>Since a schedule change is an instant jump between two tested angles, switching the displayed image
+      instantly would look like a jump-cut. Instead, <code>_update_presentation_wing()</code> runs a short
+      (0.3&nbsp;s) cross-fade &mdash; a temporal blend between the previous and new image &mdash; purely a
+      visual smoothing of an instant discrete event, never implying a physical in-between wing
+      position.</p>
+
+    <p>Real screenshots rarely arrive framed identically (different zoom, crop, or camera distance between
+      shots), which would otherwise make the wing visibly grow or shrink as the cross-fade runs. Each
+      render is therefore auto-cropped to its content (assuming a plain, near-white background) and
+      rescaled to a consistent on-screen footprint before display, so every tested angle's render occupies
+      the same scale regardless of how its source screenshot was originally framed.</p>
+
+    <div class="code-ref">
+      <span class="label">In the code</span>
+      <code>wing_renders.py</code> &rarr; <code>load_wing_image()</code> (loads + normalizes a real render,
+      or procedurally draws a placeholder wing if no screenshot exists yet for that angle),
+      <code>_autocrop_to_content()</code> / <code>_normalize_wing_image()</code> (the framing fix);
+      <code>gui_laptimesim.py</code> &rarr; <code>_update_presentation_wing()</code> (the cross-fade),
+      <code>_on_pres_wing_label_resize()</code> (the wing render also live-rescales to fill however much of
+      the tab the wing pane is actually given).
+    </div>
+  </section>
+
   <footer class="colophon">
-    This document describes the simulator as of the rear-wing active-aero and 2026 power-unit work. Every
-    formula above is traceable to a specific function in the codebase &mdash; the &ldquo;In the code&rdquo;
-    notes throughout point to the exact source.
+    This document describes the simulator as of the rear-wing active-aero, 2026 power-unit, and
+    Presentation tab work. Every formula above is traceable to a specific function in the codebase &mdash;
+    the &ldquo;In the code&rdquo; notes throughout point to the exact source.
   </footer>
 
 </div>

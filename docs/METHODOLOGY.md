@@ -18,6 +18,7 @@ enough that it matches the code exactly, function by function.*
 8. [The 2026 Power Unit: What Changed and Why](#8-the-2026-power-unit-what-changed-and-why)
 9. [Checking the Model Is Actually Right](#9-checking-the-model-is-actually-right)
 10. [Glossary](#10-glossary)
+11. [The Presentation Tab: Watching a Lap (and an Active Wing) Animate](#11-the-presentation-tab-watching-a-lap-and-an-active-wing-animate)
 
 ---
 
@@ -712,6 +713,80 @@ this class structurally cannot represent an illegal power unit.
 
 ---
 
-*This document describes the simulator as of the rear-wing active-aero and 2026 power-unit work. Every
-formula above is traceable to a specific function in the codebase — search for the "In the code" notes
-throughout to find the exact source.*
+## 11. The Presentation Tab: Watching a Lap (and an Active Wing) Animate
+
+Every earlier section describes numbers the solver produces; this section describes a GUI feature built
+purely to *watch* those numbers happen — the **Presentation** tab, a fourth results tab alongside Lap
+Results, AoA Sweep, and Energy Deployment.
+
+### 11.1 Why playback, not a live solve
+
+Section 5 explained that the Forward-Backward-Plus solver computes an entire lap's speed profile in one
+pass, working forward and backward across the *whole* track before any single point's speed is final —
+it cannot causally produce "the next instant" the way a real-time physics engine would, since a point's
+speed can depend on braking requirements from corners still to come. So "real time" here means: run the
+full lap solve first (exactly as every other tab already does), then **animate a play-back** of the
+finished, precomputed per-point arrays at real lap-time pace — with play, pause, scrub, and speed
+(0.25×–4×) controls. Once the lap finishes, every trace and marker freezes in place so a viewer can
+compare the finished picture at leisure, and scrubbing backward still works afterward.
+
+> **In the code:** `gui_laptimesim.py` → `LapTimeSimGUI._show_presentation_results()` builds the static
+> traces once; `_pres_tick()` (an `after()`-based loop, the same idiom `_poll_queue()` already uses)
+> advances a playback clock roughly 30 times a second.
+
+### 11.2 What it shows
+
+A track map with an animated dot showing car position, next to three synchronized traces plotted against
+distance: speed, longitudinal G, and lateral G (the same `a_y = v²·κ` from Section 2.2, plus
+`a_x = Δv/Δt` for longitudinal). Every trace is drawn twice — the **Active AoA** schedule (the same
+per-segment coordinate-descent result from Section 4.4, solid) against the **Standard (X/Z-mode)** wing
+(the binary schedule from Section 4.4's Step 2, dashed) — with the region between them shaded wherever the
+active schedule is faster, so the active wing's advantage is visible at a glance rather than left to a
+single scalar lap-time delta.
+
+Getting both traces required one small addition to `main_aero_sweep.run_aero_sweep()`: it already
+simulated the Binary schedule as an honest comparison lap, but previously discarded its per-point
+speed/time arrays immediately after reading off the scalar lap time (`lap.reset_lap()`). It now retains
+copies (`vel_cl_binary`, `t_cl_binary`) specifically so a second, independent lap's full trace can be
+plotted alongside the schedule's own.
+
+> **In the code:** `main_aero_sweep.py` → `run_aero_sweep()`; `gui_laptimesim.py` →
+> `_show_presentation_results()`.
+
+### 11.3 Animating the wing without ever inventing an angle
+
+A side panel shows the rear wing itself, at whatever AoA the active schedule holds at the animated dot's
+current position, sourced from real 3D-render screenshots (one per *tested* AoA value — the same values
+from the wing's AoA map, Section 4.2). Section 4.2's "no interpolation" rule — never guessing a wing's
+behaviour at an angle that was never actually tested — applies here too: the schedule itself only ever
+holds one of the tested values (never something in between), so there is never a genuine in-between angle
+to render.
+
+What *is* interpolated is display timing, which is a fundamentally different thing from guessing physics:
+`_update_presentation_frame()` uses `numpy.interp()` to find where the dot/traces should sit at an
+arbitrary playback timestamp between two already-known, already-solved points — smooth animation, not a
+new physical claim. The wing's AoA lookup deliberately does *not* use this kind of interpolation; instead
+it's read as a step function (`numpy.searchsorted`) that jumps exactly when the schedule itself jumps.
+
+Since a schedule change is an instant jump between two tested angles, switching the displayed image
+instantly would look like a jump-cut. Instead, `_update_presentation_wing()` runs a short (0.3 s)
+cross-fade — a temporal blend between the previous and new image — purely a visual smoothing of an
+instant discrete event, never implying a physical in-between wing position.
+
+Real screenshots rarely arrive framed identically (different zoom, crop, or camera distance between
+shots), which would otherwise make the wing visibly grow or shrink as the cross-fade runs. Each render is
+therefore auto-cropped to its content (assuming a plain, near-white background) and rescaled to a
+consistent on-screen footprint before display, so every tested angle's render occupies the same scale
+regardless of how its source screenshot was originally framed.
+
+> **In the code:** [`wing_renders.py`](../wing_renders.py) → `load_wing_image()` (loads + normalizes a
+> real render, or procedurally draws a placeholder wing if no screenshot exists yet for that angle),
+> `_autocrop_to_content()` / `_normalize_wing_image()` (the framing fix); `gui_laptimesim.py` →
+> `_update_presentation_wing()` (the cross-fade), `_on_pres_wing_label_resize()` (the wing render also
+> live-rescales to fill however much of the tab the wing pane is actually given).
+
+---
+
+*This document describes the simulator as of the rear-wing active-aero, 2026 power-unit, and Presentation
+tab work. Every formula above is traceable to a specific function in the codebase — search for the "In the
+code" notes throughout to find the exact source.*
