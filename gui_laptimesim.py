@@ -32,6 +32,7 @@ import laptimesim
 import main_laptimesim
 import main_aero_sweep
 import wing_renders
+import servo_control
 
 REPO_PATH = os.path.dirname(os.path.abspath(__file__))
 TRACKS_PATH = os.path.join(REPO_PATH, "laptimesim", "input", "tracks", "racelines")
@@ -140,9 +141,17 @@ class LapTimeSimGUI(tk.Tk):
         self._pres_last_aoa_now = None
         self._pres_last_playback_t = 0.0
 
+        # --- Servo (Arduino) state -- see servo_control.py ---
+        self._servo = servo_control.ServoController()
+        self.protocol("WM_DELETE_WINDOW", self._on_close)
+
         self._build_widgets()
         self._refresh_aoa_values()
         self.after(100, self._poll_queue)
+
+    def _on_close(self):
+        self._servo.disconnect()
+        self.destroy()
 
     # ------------------------------------------------------------------ UI
     def _build_widgets(self):
@@ -374,6 +383,117 @@ class LapTimeSimGUI(tk.Tk):
                                         values=["0.25x", "0.5x", "1x", "2x", "4x"], width=5)
         pres_speed_combo.pack(side=tk.LEFT, padx=(4, 0))
         pres_speed_combo.bind("<<ComboboxSelected>>", self._on_pres_speed_change)
+
+        # --- Servo (Arduino) controls -- physically actuates a rear wing model in sync with the
+        # animated AoA schedule above, see servo_control.py ---
+        servo_frame = ttk.Frame(presentation_tab, padding=(0, 6, 0, 0))
+        servo_frame.pack(fill=tk.X)
+
+        ttk.Label(servo_frame, text="Servo (Arduino):", font=("", 9, "bold")).pack(side=tk.LEFT)
+
+        self.servo_port_var = tk.StringVar(value="")
+        self.servo_port_combo = ttk.Combobox(servo_frame, textvariable=self.servo_port_var,
+                                             state="readonly", width=12)
+        self.servo_port_combo.pack(side=tk.LEFT, padx=(6, 0))
+
+        ttk.Button(servo_frame, text="Refresh", command=self._on_servo_refresh_ports, width=8).pack(
+            side=tk.LEFT, padx=(4, 0))
+
+        self.servo_connect_button = ttk.Button(servo_frame, text="Connect",
+                                               command=self._on_servo_connect_toggle)
+        self.servo_connect_button.pack(side=tk.LEFT, padx=(4, 0))
+
+        ttk.Label(servo_frame, text="Servo @ min/max AoA:").pack(side=tk.LEFT, padx=(10, 0))
+        self.servo_angle_min_var = tk.StringVar(value="0")
+        ttk.Entry(servo_frame, textvariable=self.servo_angle_min_var, width=4).pack(side=tk.LEFT, padx=(4, 0))
+        self.servo_angle_max_var = tk.StringVar(value="180")
+        ttk.Entry(servo_frame, textvariable=self.servo_angle_max_var, width=4).pack(side=tk.LEFT, padx=(2, 0))
+
+        ttk.Label(servo_frame, text="Home AoA:").pack(side=tk.LEFT, padx=(10, 0))
+        self.servo_home_aoa_var = tk.StringVar(value="20")
+        ttk.Entry(servo_frame, textvariable=self.servo_home_aoa_var, width=4).pack(side=tk.LEFT, padx=(4, 0))
+
+        ttk.Button(servo_frame, text="Home", command=self._on_servo_home, width=6).pack(
+            side=tk.LEFT, padx=(4, 0))
+
+        self.servo_status_var = tk.StringVar(value="Not connected.")
+        ttk.Label(servo_frame, textvariable=self.servo_status_var, foreground="#555").pack(
+            side=tk.LEFT, padx=(10, 0))
+
+        self._on_servo_refresh_ports()
+
+    def _on_servo_refresh_ports(self):
+        ports = servo_control.ServoController.list_ports()
+        self.servo_port_combo.configure(values=ports)
+
+        if ports and self.servo_port_var.get() not in ports:
+            self.servo_port_var.set(ports[0])
+        elif not ports:
+            self.servo_port_var.set("")
+
+    def _on_servo_connect_toggle(self):
+        if self._servo.is_connected:
+            self._servo.disconnect()
+            self.servo_connect_button.configure(text="Connect")
+            self.servo_status_var.set("Not connected.")
+            return
+
+        port = self.servo_port_var.get()
+
+        if not port:
+            messagebox.showwarning("No serial port", "No serial port selected -- plug in the Arduino and "
+                                   "click Refresh.")
+            return
+
+        try:
+            self._servo.connect(port)
+        except Exception as exc:  # noqa: BLE001 -- surface any error (missing pyserial, port in use, etc.)
+            messagebox.showerror("Servo connection failed", str(exc))
+            return
+
+        self._apply_servo_calibration()
+        self.servo_connect_button.configure(text="Disconnect")
+        self.servo_status_var.set("Connected to %s." % port)
+
+        # move to the known base/reference position right away, rather than leaving the physical wing
+        # sitting wherever it happened to be before this connection -- queued now, actually sent once the
+        # Arduino finishes its ~2s post-reset boot (see ServoController._run)
+        self._on_servo_home()
+
+    def _on_servo_home(self):
+        """Sends the servo to its configured home AoA (default 20 deg) -- a known reference position to
+        return to before/after a presentation run, or any time the physical wing's current angle is
+        uncertain (e.g. right after connecting)."""
+
+        if not self._servo.is_connected:
+            messagebox.showwarning("Not connected", "Connect to the Arduino before homing.")
+            return
+
+        try:
+            home_aoa = float(self.servo_home_aoa_var.get())
+        except ValueError:
+            messagebox.showwarning("Invalid home AoA", "Home AoA must be a number.")
+            return
+
+        self._servo.set_target_aoa(home_aoa)
+        self.servo_status_var.set("Connected to %s. Homing to AoA %.1f deg." %
+                                  (self.servo_port_var.get(), home_aoa))
+
+    def _apply_servo_calibration(self):
+        """Pushes the current min/max-AoA -> servo-angle mapping to the controller. Called on connect and
+        whenever a new presentation run establishes the active vehicle's tested AoA range."""
+
+        if self.aoa_table_values is None or self.aoa_table_values.size == 0:
+            return
+
+        try:
+            servo_min = float(self.servo_angle_min_var.get())
+            servo_max = float(self.servo_angle_max_var.get())
+        except ValueError:
+            servo_min, servo_max = 0.0, 180.0
+
+        self._servo.set_calibration(float(np.min(self.aoa_table_values)), float(np.max(self.aoa_table_values)),
+                                    servo_min, servo_max)
 
     def _fmt_var(self, double_var: tk.DoubleVar) -> tk.StringVar:
         s = tk.StringVar()
@@ -1022,6 +1142,10 @@ class LapTimeSimGUI(tk.Tk):
         self._pres_wing_prev_img = None
         self._pres_wing_transition_start = None
 
+        # the new run may use a different vehicle (different tested AoA range), so refresh the servo's
+        # AoA-to-servo-angle mapping even if it's not connected yet -- connecting later will just use this
+        self._apply_servo_calibration()
+
         active_wins = vel_kph >= vel_kph_b
 
         self.pres_figure.clear()
@@ -1182,6 +1306,7 @@ class LapTimeSimGUI(tk.Tk):
         self._pres_last_aoa_now = aoa_now
         self._pres_last_playback_t = playback_t
         self._update_presentation_wing(aoa_now, playback_t)
+        self._servo.set_target_aoa(aoa_now)  # physical wing mirrors the on-screen one; see servo_control.py
         self.pres_wing_aoa_var.set("Rear wing AoA: %.1f deg" % aoa_now)
         self.pres_wing_mode_var.set("Front wing: %s-mode  |  %.0f km/h  |  %.0f m" %
                                     (mode_now, speed_now, dist_now))
