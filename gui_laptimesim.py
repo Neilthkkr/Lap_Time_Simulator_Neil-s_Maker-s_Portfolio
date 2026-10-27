@@ -344,6 +344,10 @@ class LapTimeSimGUI(tk.Tk):
         self.pres_figure = Figure(figsize=(7, 6.5), dpi=100)
         self.pres_canvas = FigureCanvasTkAgg(self.pres_figure, master=pres_plot_frame)
         self.pres_canvas.get_tk_widget().pack(fill=tk.BOTH, expand=True)
+        # blitting: the static plots are drawn once and cached as a background (re-cached after every full
+        # redraw, e.g. a window resize); each frame then only redraws the four moving markers on top
+        self._pres_bg = None
+        self.pres_canvas.mpl_connect("draw_event", self._on_pres_draw_event)
 
         pres_wing_frame = ttk.Frame(pres_paned, padding=6)
         pres_paned.add(pres_wing_frame, weight=2)
@@ -406,7 +410,7 @@ class LapTimeSimGUI(tk.Tk):
         ttk.Label(servo_frame, text="Servo @ min/max AoA:").pack(side=tk.LEFT, padx=(10, 0))
         self.servo_angle_min_var = tk.StringVar(value="0")
         ttk.Entry(servo_frame, textvariable=self.servo_angle_min_var, width=4).pack(side=tk.LEFT, padx=(4, 0))
-        self.servo_angle_max_var = tk.StringVar(value="180")
+        self.servo_angle_max_var = tk.StringVar(value="90")
         ttk.Entry(servo_frame, textvariable=self.servo_angle_max_var, width=4).pack(side=tk.LEFT, padx=(2, 0))
 
         ttk.Label(servo_frame, text="Home AoA:").pack(side=tk.LEFT, padx=(10, 0))
@@ -490,7 +494,7 @@ class LapTimeSimGUI(tk.Tk):
             servo_min = float(self.servo_angle_min_var.get())
             servo_max = float(self.servo_angle_max_var.get())
         except ValueError:
-            servo_min, servo_max = 0.0, 180.0
+            servo_min, servo_max = 0.0, 90.0
 
         self._servo.set_calibration(float(np.min(self.aoa_table_values)), float(np.max(self.aoa_table_values)),
                                     servo_min, servo_max)
@@ -1137,6 +1141,8 @@ class LapTimeSimGUI(tk.Tk):
 
         # wing cross-fade state (see _update_presentation_wing)
         self._pres_wing_cache = {}
+        self._pres_wing_resized_cache = {}
+        self._pres_wing_shown_key = None
         self._pres_wing_cur_aoa = None
         self._pres_wing_cur_img = None
         self._pres_wing_prev_img = None
@@ -1195,6 +1201,11 @@ class LapTimeSimGUI(tk.Tk):
         self.pres_lat_marker = ax_lat.axvline(dists[0], color="black", linewidth=1.0)
 
         self.pres_figure.tight_layout()
+
+        for artist in self._pres_animated_artists():
+            artist.set_animated(True)  # excluded from full draws; blitted per frame instead
+
+        self._pres_bg = None
         self.pres_canvas.draw()
 
         self.pres_play_button.state(["!disabled"])
@@ -1279,6 +1290,32 @@ class LapTimeSimGUI(tk.Tk):
         self._pres_playback_t = float(value)
         self._update_presentation_frame(self._pres_playback_t)
 
+    def _pres_animated_artists(self):
+        return (self.pres_dot, self.pres_speed_marker, self.pres_lon_marker, self.pres_lat_marker)
+
+    def _on_pres_draw_event(self, _event=None):
+        """Runs after every full figure draw: caches the static background, then draws the markers on top."""
+
+        if self._pres_track is None:
+            return
+
+        self._pres_bg = self.pres_canvas.copy_from_bbox(self.pres_figure.bbox)
+
+        for artist in self._pres_animated_artists():
+            artist.axes.draw_artist(artist)
+
+    def _pres_blit(self):
+        if self._pres_bg is None:
+            self.pres_canvas.draw_idle()  # no cached background yet -- a full draw will create one
+            return
+
+        self.pres_canvas.restore_region(self._pres_bg)
+
+        for artist in self._pres_animated_artists():
+            artist.axes.draw_artist(artist)
+
+        self.pres_canvas.blit(self.pres_figure.bbox)
+
     def _update_presentation_frame(self, playback_t: float):
         """Positions every animated artist (track-map dot, trace markers, wing render) at playback_t by
         interpolating the precomputed per-distance-step arrays over lap.t_cl -- this is display-side
@@ -1294,7 +1331,7 @@ class LapTimeSimGUI(tk.Tk):
         self.pres_speed_marker.set_xdata([dist_now, dist_now])
         self.pres_lon_marker.set_xdata([dist_now, dist_now])
         self.pres_lat_marker.set_xdata([dist_now, dist_now])
-        self.pres_canvas.draw_idle()
+        self._pres_blit()
 
         # rearwing_aoa is a step function of distance (no interpolation), so find the last schedule point at
         # or before the current position rather than linearly blending two AoA values
@@ -1354,7 +1391,8 @@ class LapTimeSimGUI(tk.Tk):
             self._pres_wing_cur_img = self._pres_wing_image_for(aoa_now)
             self._pres_wing_transition_start = playback_t
 
-        shown = self._pres_wing_cur_img
+        size = self._pres_wing_display_size
+        blend = 1.0
 
         if self._pres_wing_prev_img is not None and self._pres_wing_transition_start is not None:
             elapsed = playback_t - self._pres_wing_transition_start
@@ -1362,15 +1400,43 @@ class LapTimeSimGUI(tk.Tk):
 
             if blend >= 1.0:
                 self._pres_wing_prev_img = None
-            else:
-                shown = Image.blend(self._pres_wing_prev_img, self._pres_wing_cur_img, blend)
 
-        if shown.size != self._pres_wing_display_size:
-            shown = shown.resize(self._pres_wing_display_size, Image.LANCZOS)
+        # steady state (no cross-fade running): the picture is identical to the one already on screen, so
+        # skip the resize / PhotoImage rebuild entirely -- the schedule is piecewise-constant, so this is
+        # the case for almost every frame
+        if self._pres_wing_prev_img is None:
+            shown_key = (round(float(aoa_now), 3), size)
+
+            if shown_key == self._pres_wing_shown_key:
+                return
+
+            shown = self._pres_wing_resized(self._pres_wing_cur_img, shown_key)
+            self._pres_wing_shown_key = shown_key
+        else:
+            # resize both ends once (cached), then blend at display size -- far cheaper than blending at the
+            # full render resolution and resizing every frame
+            prev = self._pres_wing_resized(self._pres_wing_prev_img, ("prev", id(self._pres_wing_prev_img), size))
+            cur = self._pres_wing_resized(self._pres_wing_cur_img, (round(float(aoa_now), 3), size))
+            shown = Image.blend(prev, cur, blend)
+            self._pres_wing_shown_key = None
 
         photo = ImageTk.PhotoImage(shown)
         self.pres_wing_label.configure(image=photo, text="")
         self.pres_wing_label.image = photo  # keep a reference -- Tk drops images with no surviving reference
+
+    def _pres_wing_resized(self, img: Image.Image, key) -> Image.Image:
+        """img scaled to the on-screen wing pane size, cached per (aoa, size) so each LANCZOS resize happens
+        once rather than every frame."""
+
+        size = self._pres_wing_display_size
+
+        if img.size == size:
+            return img
+
+        if key not in self._pres_wing_resized_cache:
+            self._pres_wing_resized_cache[key] = img.resize(size, Image.LANCZOS)
+
+        return self._pres_wing_resized_cache[key]
 
 
 def _bring_to_front(app: tk.Tk) -> None:

@@ -1,6 +1,12 @@
-numpy==1.26.4
-matplotlib==3.8.4
-trajectory_planning_helpers==0.79
+# Python 3.11 (tested with 3.11.9 on Windows and 3.11.17 on macOS)
+numpy==2.4.6
+matplotlib==3.11.1
+scipy==1.17.1
+pillow==12.3.0
+quadprog==0.1.13
 utm==0.8.1
 pyserial==3.5
 pytest>=8.0
+# trajectory_planning_helpers pins quadprog==0.1.7, which does not build on macOS.
+# Install it AFTER the above, without dependencies:
+#   pip install --no-deps trajectory_planning_helpers==0.79

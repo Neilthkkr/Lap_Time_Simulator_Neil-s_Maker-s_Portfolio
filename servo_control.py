@@ -36,14 +36,14 @@ class ServoController:
         self._aoa_min = 0.0
         self._aoa_max = 1.0
         self._servo_min = 0.0
-        self._servo_max = 180.0
+        self._servo_max = 90.0
 
     @property
     def is_connected(self) -> bool:
         return self._serial is not None and self._thread is not None and self._thread.is_alive()
 
     def set_calibration(self, aoa_min: float, aoa_max: float, servo_min: float = 0.0,
-                        servo_max: float = 180.0) -> None:
+                        servo_max: float = 90.0) -> None:
         """Defines how a simulator AoA (deg, typically the selected vehicle's tested AoA range) maps
         linearly onto a servo angle (deg, typically within the servo's safe mechanical range). Safe to call
         at any time, connected or not -- takes effect on the next set_target_aoa() call."""

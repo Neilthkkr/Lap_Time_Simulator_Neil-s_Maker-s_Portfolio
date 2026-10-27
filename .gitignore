@@ -144,3 +144,5 @@ docker/*
 !docker/run_docker.sh
 **/databases/*.sqlite
 **/saved_models/*
+
+.venv*/
